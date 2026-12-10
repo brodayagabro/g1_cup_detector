@@ -1,0 +1,7 @@
+__pycache__/
+.pytest_cache/
+.venv/
+capture_diagnostics
+models/*.pt
+models/*.partial
+*.rgbd

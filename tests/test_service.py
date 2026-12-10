@@ -1,0 +1,78 @@
+import io
+import json
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+
+import numpy as np
+
+from depth import DepthSettings
+from detector import Detection
+from live_cup import waist_sample
+from localize import load_torso_calibration, localize
+from rgbd import Frame, Stream
+
+
+IDENTITY_EXTRINSICS = np.r_[np.eye(3).ravel(), np.zeros(3)].astype("<f4")
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def fixture():
+    column, row = np.meshgrid(np.arange(32), np.arange(32))
+    pixels = np.column_stack((column.ravel(), row.ravel())).astype("<f4")
+    cloud = np.column_stack(((pixels - 16) / 30, np.full(len(pixels), 0.7))).astype("<f4")
+    return Frame(1796918400123.0, np.zeros((32, 32, 3), dtype=np.uint8), cloud, pixels / 32)
+
+
+class CupServiceTest(unittest.TestCase):
+    def test_reads_palm_capture_wire_format(self):
+        frame = fixture()
+        labels = (b"Intel RealSense D435I", b"sample")
+        header = b"G1RGBD01" + struct.pack("<4I", 32, 32, 32, 32)
+        header += b"".join(struct.pack("<I", len(label)) + label for label in labels)
+        header += IDENTITY_EXTRINSICS.tobytes()
+        data = (struct.pack("<d", frame.timestamp_ms) + frame.rgb.tobytes()
+                + frame.vertices.tobytes() + frame.uv.tobytes())
+        stream = Stream(io.BytesIO(header + data))
+        self.assertEqual(stream.serial, "sample")
+        self.assertEqual(len(list(stream)), 1)
+        with self.assertRaisesRegex(ValueError, "Incomplete RGB-D"):
+            list(Stream(io.BytesIO(header + data[:-1])))
+
+    def test_valid_detection_has_measured_coordinate(self):
+        frame = fixture()
+        calibration = load_torso_calibration(ROOT / "calibration/keks.json")
+        detection = Detection("cup", 0.9, (2, 2, 30, 30))
+        result = localize(frame, [detection], IDENTITY_EXTRINSICS, calibration,
+                          DepthSettings(), None)
+        self.assertEqual(result["status"], "detected")
+        self.assertEqual(result["pixel"], [16, 16])
+        expected = calibration[:3, :3] @ [0, 0, 0.7] + calibration[:3, 3]
+        np.testing.assert_allclose(result["xyz_m"], expected, atol=1e-6)
+
+    def test_invalid_depth_is_reported_without_point(self):
+        frame = fixture()
+        frame.vertices.fill(0)
+        detection = Detection("cup", 0.9, (2, 2, 30, 30))
+        result = localize(frame, [detection], IDENTITY_EXTRINSICS, np.eye(4),
+                          DepthSettings(), None)
+        self.assertEqual(result["status"], "no_depth")
+        self.assertEqual(result["detected_2d"], 1)
+        self.assertNotIn("xyz_m", result)
+
+    def test_old_frames_and_waist_motion_never_return_joints(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "waist.json"
+            stamp = 1796918400123.0
+            self.assertEqual(waist_sample(path, stamp, 351), ("stale_frame", None))
+            row = dict(read_unix_ms=stamp, mode_machine=5, mode_pr=0,
+                       waist_rad=[0.1, 0, 0], waist_speed_rad_s=[0.09, 0, 0])
+            path.write_text(json.dumps(row), encoding="utf-8")
+            self.assertEqual(waist_sample(path, stamp, 100), ("waist_moving", None))
+            self.assertEqual(waist_sample(path, stamp + 251, 100), ("stale_pose", None))
+            row["waist_speed_rad_s"] = [0, 0, 0]
+            path.write_text(json.dumps(row), encoding="utf-8")
+            status, joints = waist_sample(path, stamp, 100)
+            self.assertIsNone(status)
+            self.assertEqual(joints["waist_yaw_joint"], 0.1)

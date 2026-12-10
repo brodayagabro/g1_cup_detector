@@ -1,0 +1,189 @@
+{
+  "version": 1,
+  "mode": "eye_on_base",
+  "accepted": true,
+  "base_frame": "torso_link",
+  "camera_frame": "camera_color_optical_frame",
+  "camera_root_frame": "camera_link",
+  "T_base_camera_optical": [
+    [
+      0.021240034283054862,
+      -0.7105366272359424,
+      0.7033395782194762,
+      0.02687888511260102
+    ],
+    [
+      -0.999773186979314,
+      -0.013997066737689214,
+      0.016051689006218114,
+      0.027166954321566752
+    ],
+    [
+      -0.001560621952316658,
+      -0.7035209900728969,
+      -0.7106727664585978,
+      0.45662209496195366
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "T_base_camera_root": [
+    [
+      0.7024301761438039,
+      -0.024329702366119466,
+      0.7113367087501425,
+      0.027408745333171027
+    ],
+    [
+      0.010460285298591701,
+      0.9996605392034401,
+      0.023861868974275162,
+      0.012560595322487435
+    ],
+    [
+      -0.7116757899984318,
+      -0.009320511909889539,
+      0.7024462242675871,
+      0.45651271984790986
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "static_transform": {
+    "parent_frame": "d435_link",
+    "child_frame": "camera_link",
+    "translation_m": [
+      -0.04004833997258744,
+      -0.004969404677512565,
+      -0.004346997344250962
+    ],
+    "quaternion_xyzw": [
+      -0.012031582045632936,
+      -0.01947978864605943,
+      0.004997142359195663,
+      0.9997253660060977
+    ]
+  },
+  "fit_errors": [
+    {
+      "translation_m": 0.001231417714497748,
+      "rotation_deg": 0.11355424358241979
+    },
+    {
+      "translation_m": 0.0027888303160877597,
+      "rotation_deg": 0.3095117460085009
+    },
+    {
+      "translation_m": 0.0020650591331711063,
+      "rotation_deg": 0.16332683852490046
+    },
+    {
+      "translation_m": 0.0024208564889306463,
+      "rotation_deg": 0.3112687252900668
+    },
+    {
+      "translation_m": 0.0022573681494982767,
+      "rotation_deg": 0.23501246554397642
+    },
+    {
+      "translation_m": 0.001875147590872695,
+      "rotation_deg": 0.21103726458275224
+    },
+    {
+      "translation_m": 0.004184885872212809,
+      "rotation_deg": 0.19508137765746006
+    },
+    {
+      "translation_m": 0.0027641506208380077,
+      "rotation_deg": 0.05725618359207183
+    }
+  ],
+  "held_out_errors": [
+    {
+      "translation_m": 0.0028278422696666017,
+      "rotation_deg": 0.23302818705666345
+    }
+  ],
+  "limits": {
+    "translation_m": 0.02,
+    "rotation_deg": 3.0
+  },
+  "note": "Residual checks do not replace independent physical accuracy measurements.",
+  "cross_validation": {
+    "method": "leave_one_out",
+    "source_file": "samples.jsonl",
+    "distinct_source_rows": [
+      1,
+      2,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "excluded_duplicates": [
+      {
+        "row": 3,
+        "same_pose_as": 1
+      }
+    ],
+    "saved_fit_held_out_row": 10,
+    "folds": [
+      {
+        "source_row": 1,
+        "translation_m": 0.0011447854208994504,
+        "rotation_deg": 0.11099839295866226
+      },
+      {
+        "source_row": 2,
+        "translation_m": 0.003673641364099474,
+        "rotation_deg": 0.4730606924649772
+      },
+      {
+        "source_row": 4,
+        "translation_m": 0.0021633967919339305,
+        "rotation_deg": 0.29698389419786203
+      },
+      {
+        "source_row": 5,
+        "translation_m": 0.0030653038465630316,
+        "rotation_deg": 0.3848513217642303
+      },
+      {
+        "source_row": 6,
+        "translation_m": 0.002724662524954582,
+        "rotation_deg": 0.30317491404660607
+      },
+      {
+        "source_row": 7,
+        "translation_m": 0.0020368881274649446,
+        "rotation_deg": 0.24583435186677668
+      },
+      {
+        "source_row": 8,
+        "translation_m": 0.0054870700811159665,
+        "rotation_deg": 0.41832448006607154
+      },
+      {
+        "source_row": 9,
+        "translation_m": 0.0028290827237541275,
+        "rotation_deg": 0.11441181412221985
+      },
+      {
+        "source_row": 10,
+        "translation_m": 0.0028278422696666017,
+        "rotation_deg": 0.23302818705666345
+      }
+    ]
+  }
+}
