@@ -21,12 +21,6 @@ case ${1-} in
     *) fail "неизвестный аргумент: $1" ;;
 esac
 
-shopt -s nullglob
-env_roots=("$HOME/miniconda3/envs" "$HOME/miniforge3/envs" "$HOME/.conda/envs")
-if [[ -n ${CONDA_EXE:-} ]]; then
-    env_roots+=("$(dirname -- "$(dirname -- "$CONDA_EXE")")/envs")
-fi
-
 resolve_python() {
     local candidate=$1
     if [[ $candidate != */* ]]; then
@@ -51,35 +45,10 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowState_
 ' >/dev/null 2>&1
 }
 
-model_candidates=()
-if [[ -n ${CONDA_PREFIX:-} ]]; then
-    model_candidates+=("$CONDA_PREFIX/bin/python")
-fi
-model_candidates+=("$app/.venv/bin/python")
-telemetry_candidates=(/usr/bin/python3)
-for root in "${env_roots[@]}"; do
-    model_candidates+=("$root/g1-cup-jetpack5/bin/python"
-                       "$root/g1-cup-detector/bin/python"
-                       "$root/unitree_cup_detection/bin/python")
-    telemetry_candidates+=("$root/unitree_noitom_teleop/bin/python")
-done
-for root in "${env_roots[@]}"; do
-    model_candidates+=("$root"/*/bin/python)
-done
-model_candidates+=(python3)
-
-if [[ -n ${CUP_PYTHON:-} ]]; then
-    model_candidates=("$CUP_PYTHON")
-fi
-model_python=''
-for candidate in "${model_candidates[@]}"; do
-    if candidate=$(resolve_python "$candidate") && model_ready "$candidate"; then
-        model_python=$candidate
-        break
-    fi
-done
-[[ -n $model_python ]] ||
-    fail 'не найден Python с PyTorch, Ultralytics, OpenCV и NumPy. Проверьте окружение модели или задайте CUP_PYTHON.'
+model_python=$(resolve_python "${CUP_PYTHON:-$app/.venv/bin/python}") ||
+    fail 'не найден Python модели. Создайте .venv по README или задайте CUP_PYTHON.'
+model_ready "$model_python" ||
+    fail 'установите зависимости модели в .venv по README: PyTorch, Ultralytics, OpenCV и NumPy.'
 
 urdf_name=g1_29dof_rev_1_0_with_inspire_hand_FTP.urdf
 urdf=${CUP_URDF:-}
@@ -118,10 +87,9 @@ elif [[ ! -d $HOME/unitree_sdk2_python/unitree_sdk2py && ! -d $workspace/unitree
     done
 fi
 
-if [[ -n ${CUP_TELEMETRY_PYTHON:-} ]]; then
-    telemetry_candidates=("$CUP_TELEMETRY_PYTHON")
-else
-    telemetry_candidates+=("$model_python" "${model_candidates[@]}")
+telemetry_candidates=("${CUP_TELEMETRY_PYTHON:-$model_python}")
+if [[ -z ${CUP_TELEMETRY_PYTHON:-} ]]; then
+    telemetry_candidates+=(/usr/bin/python3)
 fi
 sdk=''
 telemetry_python=''

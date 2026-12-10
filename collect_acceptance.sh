@@ -29,7 +29,7 @@ if [[ -r $app/.cup_detector.env ]]; then
     source "$app/.cup_detector.env"
 fi
 
-python=${CUP_PYTHON:-python3}
+python=${CUP_PYTHON:-$app/.venv/bin/python}
 sdk=${UNITREE_SDK:-$HOME/unitree_sdk2_python}
 urdf=${CUP_URDF:-$HOME/g1_29dof_rev_1_0_with_inspire_hand_FTP.urdf}
 model=${CUP_MODEL:-$app/models/yolo11n-seg.pt}

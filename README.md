@@ -10,31 +10,39 @@
 На Linux x86-64, включая WSL, для запуска на CPU:
 
 ```bash
-conda create -n g1-cup-detector python=3.10
-conda activate g1-cup-detector
+/usr/bin/python3 -m venv .venv
+source .venv/bin/activate
 ```
 
-Для Jetson с JetPack 5.1.1 используйте команды из сворачиваемого раздела ниже.
+В Ubuntu 22.04 для создания окружения нужен системный пакет `python3.10-venv`.
+Если команда сообщает об отсутствии `ensurepip`, установите его через
+`sudo apt install python3.10-venv` и повторите создание окружения.
+Для Jetson с JetPack 5.1.1 используйте сворачиваемый раздел ниже.
 
 ## 2. Установите зависимости и скачайте веса
 
 В активированном окружении на x86-64:
 
 ```bash
-python -m pip install -r requirements-cpu.txt
+python -m pip install -r requirements-cpu.txt 'cyclonedds==0.10.2'
 python download_model.py
 ```
 
 <details>
 <summary>Jetson Orin NX с JetPack 5.1.1 и CUDA 11.4</summary>
 
-Для PyTorch NVIDIA на этой версии JetPack нужен Python 3.8.
+Для PyTorch NVIDIA на этой версии JetPack нужен отдельный Python 3.8.
+На keks системный Python 3.10 используется для ROS и телеметрии.
+Если `python3.8` ещё нет, его можно установить отдельно через
+[uv](https://docs.astral.sh/uv/guides/install-python/), затем создать обычную
+`.venv` командой `"$(uv python find 3.8.20)" -m venv .venv` после
+`uv python install 3.8.20`.
 Сборка Torchvision использует CUDA 11.4 и GCC 10, которые уже есть на keks.
 [JetPack 5.1.1](https://developer.nvidia.com/embedded/jetpack-sdk-511) · [Сборки PyTorch и версии Torchvision](https://forums.developer.nvidia.com/t/pytorch-for-jetson/72048)
 
 ```bash
-conda create --override-channels -c conda-forge -n g1-cup-jetpack5 python=3.8.20 pip
-conda activate g1-cup-jetpack5
+python3.8 -m venv .venv
+source .venv/bin/activate
 python -m pip install 'setuptools>=65,<70' wheel 'numpy==1.24.4'
 torch_wheel='https://developer.download.nvidia.com/compute/redist/jp/v511/pytorch/torch-2.0.0+nv23.05-cp38-cp38-linux_aarch64.whl'
 python -m pip install "$torch_wheel"
@@ -71,24 +79,25 @@ PY
 bash setup.sh
 ```
 
-Скрипт находит Python модели, URDF, Unitree SDK и Python для
-телеметрии. Он сохраняет абсолютные пути в `.cup_detector.env`.
+Скрипт выбирает Python из `.venv`, находит URDF и Unitree SDK и сохраняет
+абсолютные пути в `.cup_detector.env`. Для телеметрии он выбирает ту же
+`.venv`, если в ней доступен Cyclone DDS, или системный Python.
 Детектор читает этот файл автоматически. Если `setup.sh` не нашёл нужный
 файл, передайте путь явно, например `CUP_URDF=../robot.urdf bash setup.sh`.
 
 ## 4. Проверьте привязку камеры
 
-Штатный запуск использует геометрию ''' + chr(96) + '''g1_palm_detector''' + chr(96) + '''.
-Положение крепления ''' + chr(96) + '''d435_link''' + chr(96) + ''' берётся из URDF, углы пояса —
+Штатный запуск использует геометрию `g1_palm_detector`.
+Положение крепления `d435_link` берётся из URDF, углы пояса —
 из телеметрии G1, а заводское преобразование между оптическими кадрами
-глубины и RGB — из ''' + chr(96) + '''/tf_static''' + chr(96) + ''' драйвера RealSense. Для каждого
-кадра эта цепочка переводит точку в ''' + chr(96) + '''pelvis''' + chr(96) + '''. В JSON этот
-режим помечен как ''' + chr(96) + '''transform_source: urdf_nominal''' + chr(96) + '''.
+глубины и RGB — из `/tf_static` драйвера RealSense. Для каждого
+кадра эта цепочка переводит точку в `pelvis`. В JSON этот
+режим помечен как `transform_source: urdf_nominal`.
 Шахматная доска и JSON для этого режима не нужны. Точность привязки
 зависит от совпадения реального крепления с URDF.
 
 Для отдельного прогона с измеренным креплением можно явно передать
-''' + chr(96) + '''--calibration calibration/keks.json''' + chr(96) + '''. Этот файл относится
+`--calibration calibration/keks.json`. Этот файл относится
 к конкретной камере и креплению keks.
 
 ## 5. Запустите камеру и детектор
