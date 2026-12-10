@@ -10,16 +10,19 @@ fail() {
     exit 1
 }
 
+configure_only=false
 case ${1-} in
     '') ;;
+    --configure-only) configure_only=true ;;
     -h|--help)
-        printf 'Использование: bash setup.sh\n'
-        printf 'Сохраняет локальные пути в .cup_detector.env.\n'
-        printf 'Для своих путей задайте CUP_PYTHON, CUP_URDF,\n'
-        printf 'UNITREE_SDK или CUP_TELEMETRY_PYTHON перед запуском.\n'
+        printf 'Использование: bash setup.sh [--configure-only]\n'
+        printf 'Создаёт .venv, устанавливает CPU-зависимости, загружает веса и сохраняет локальные пути.\n'
+        printf '--configure-only использует уже подготовленное окружение, например с CUDA.\n'
+        printf 'Локальные пути можно переопределить через CUP_URDF, UNITREE_SDK и CUP_TELEMETRY_PYTHON.\n'
         exit 0 ;;
     *) fail "неизвестный аргумент: $1" ;;
 esac
+[[ $# -le 1 ]] || fail 'допустим только один аргумент. См. --help.'
 
 resolve_python() {
     local candidate=$1
@@ -45,10 +48,35 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowState_
 ' >/dev/null 2>&1
 }
 
-model_python=$(resolve_python "${CUP_PYTHON:-$app/.venv/bin/python}") ||
-    fail 'не найден Python модели. Создайте .venv по README или задайте CUP_PYTHON.'
+venv="$app/.venv"
+if ! $configure_only; then
+    if [[ -n ${CUP_PYTHON:-} ]]; then
+        override=$(resolve_python "$CUP_PYTHON") || fail 'Python из CUP_PYTHON не найден.'
+        [[ $(dirname -- "$override") -ef $venv/bin ]] ||
+            fail 'Для внешнего CUP_PYTHON используйте --configure-only.'
+    fi
+    if [[ ! -x $venv/bin/python || ! -r $venv/bin/activate ]]; then
+        printf 'Создаю %s для CPU.\n' "$venv"
+        /usr/bin/python3 -m venv "$venv" ||
+            fail 'Не удалось создать .venv. В Ubuntu 22.04 проверьте пакет python3.10-venv.'
+    fi
+    source "$venv/bin/activate"
+    "$venv/bin/python" -m pip --version >/dev/null ||
+        fail 'В .venv отсутствует pip. Установите python3.10-venv и выполните /usr/bin/python3 -m venv .venv повторно.'
+    if "$venv/bin/python" -c 'import torch; raise SystemExit(torch.version.cuda is None)' 2>/dev/null; then
+        fail 'В .venv уже есть PyTorch с CUDA. Используйте --configure-only.'
+    fi
+    "$venv/bin/python" -m pip install --disable-pip-version-check \
+        -r "$app/requirements-cpu.txt" 'cyclonedds==0.10.2'
+    if [[ -z ${CUP_MODEL:-} ]]; then
+        "$venv/bin/python" "$app/download_model.py"
+    fi
+fi
+
+model_python=$(resolve_python "${CUP_PYTHON:-$venv/bin/python}") ||
+    fail 'не найден Python модели. Запустите setup.sh для CPU или укажите готовое окружение через CUP_PYTHON.'
 model_ready "$model_python" ||
-    fail 'установите зависимости модели в .venv по README: PyTorch, Ultralytics, OpenCV и NumPy.'
+    fail 'В окружении модели отсутствует PyTorch, Ultralytics, OpenCV или NumPy.'
 
 urdf_name=g1_29dof_rev_1_0_with_inspire_hand_FTP.urdf
 urdf=${CUP_URDF:-}
@@ -123,3 +151,6 @@ mv -f -- "$tmp" "$config"
 printf 'Настройки сохранены в %s\n' "$config"
 printf 'Модель: %s\nURDF: %s\nSDK: %s\nPython телеметрии: %s\n' \
     "$model_python" "$urdf" "$sdk" "$telemetry_python"
+if ! $configure_only; then
+    printf 'Активируйте окружение в своём терминале: source %q\n' "$venv/bin/activate"
+fi

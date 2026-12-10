@@ -5,28 +5,22 @@
 Для запуска нужны ROS 2 Humble, работающий драйвер RealSense на G1 и Unitree SDK2.
 Команды выполняйте из корня проекта, если отдельно не указан другой каталог.
 
-## 1. Создайте окружение
+## 1. Настройте проект
 
-На Linux x86-64, включая WSL, для запуска на CPU:
-
-```bash
-/usr/bin/python3 -m venv .venv
-source .venv/bin/activate
-```
-
-В Ubuntu 22.04 для создания окружения нужен системный пакет `python3.10-venv`.
-Если команда сообщает об отсутствии `ensurepip`, установите его через
-`sudo apt install python3.10-venv` и повторите создание окружения.
-Для Jetson с JetPack 5.1.1 используйте сворачиваемый раздел ниже.
-
-## 2. Установите зависимости и скачайте веса
-
-В активированном окружении на x86-64:
+Для CPU на WSL x86-64 и G1 ARM64 выполните:
 
 ```bash
-python -m pip install -r requirements-cpu.txt 'cyclonedds==0.10.2'
-python download_model.py
+bash setup.sh
 ```
+
+Скрипт создаёт `.venv`, устанавливает PyTorch, зависимости модели и
+Cyclone DDS, скачивает веса и сохраняет пути к Python, URDF и SDK в
+`.cup_detector.env`. Если URDF или SDK находится в другом каталоге,
+укажите `CUP_URDF` или `UNITREE_SDK` перед командой.
+
+На Ubuntu 22.04 при ошибке `ensurepip` установите системный пакет
+`sudo apt install python3.10-venv` и повторите `bash setup.sh`.
+Для GPU используйте инструкцию ниже.
 
 <details>
 <summary>Jetson Orin NX с JetPack 5.1.1 и CUDA 11.4</summary>
@@ -54,6 +48,7 @@ CC=/usr/bin/gcc-10 CXX=/usr/bin/g++-10 CUDA_HOME=/usr/local/cuda-11.4 \
 python -m pip install 'numpy==1.24.4' 'opencv-python==4.10.0.84' 'ultralytics==8.3.40'
 python -m pip check
 python download_model.py
+bash setup.sh --configure-only
 ```
 
 Проверьте CUDA и операцию NMS перед запуском с `--device 0`.
@@ -73,19 +68,16 @@ PY
 
 </details>
 
-## 3. Выполните setup
+## 2. Активируйте окружение
 
 ```bash
-bash setup.sh
+source .venv/bin/activate
 ```
 
-Скрипт выбирает Python из `.venv`, находит URDF и Unitree SDK и сохраняет
-абсолютные пути в `.cup_detector.env`. Для телеметрии он выбирает ту же
-`.venv`, если в ней доступен Cyclone DDS, или системный Python.
-Детектор читает этот файл автоматически. Если `setup.sh` не нашёл нужный
-файл, передайте путь явно, например `CUP_URDF=../robot.urdf bash setup.sh`.
+Настройка выполняется один раз. В новом терминале достаточно активировать
+окружение. Детектор подхватывает локальные пути из `.cup_detector.env`.
 
-## 4. Проверьте привязку камеры
+## 3. Проверьте привязку камеры
 
 Штатный запуск использует геометрию `g1_palm_detector`.
 Положение крепления `d435_link` берётся из URDF, углы пояса —
@@ -100,7 +92,7 @@ bash setup.sh
 `--calibration calibration/keks.json`. Этот файл относится
 к конкретной камере и креплению keks.
 
-## 5. Запустите камеру и детектор
+## 4. Запустите камеру и детектор
 
 ### На G1
 
