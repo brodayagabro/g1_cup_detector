@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import platform
 import signal
 import subprocess
 import sys
@@ -17,13 +18,13 @@ from depth import DepthSettings
 from detector import CupDetector
 from g1_geometry import WAIST_JOINTS, d435_from_color, urdf_path
 from localize import load_torso_calibration, localize
-from rgbd import Stream, latest_frames
+from rgbd import CAPTURE_RETRY_EXIT, IncompleteStream, Stream, latest_frames
 
 
 ROOT = Path(__file__).resolve().parent
 FRAME_ID = "base_link"
-MAX_AGE_MS = 350
-MAX_POSE_SKEW_MS = 250
+MAX_AGE_MS = 1000
+MAX_POSE_SKEW_MS = 1000
 DEFAULT_ZONE_MIN = (0.29, -0.17, 0.11)
 DEFAULT_ZONE_MAX = (0.47, 0.18, 0.285)
 
@@ -39,20 +40,34 @@ def emit(row):
 def waist_sample(path, timestamp_ms, frame_age_ms):
     if not 0 <= frame_age_ms <= MAX_AGE_MS:
         return "stale_frame", None
-    pose = json.loads(path.read_text(encoding="utf-8"))
+    latest = json.loads(path.read_text(encoding="utf-8"))
+    latest_stamp = float(latest["read_unix_ms"])
+    if not abs(latest_stamp - (timestamp_ms + frame_age_ms)) <= MAX_POSE_SKEW_MS:
+        return "stale_pose", None
+
+    pose = latest
+    skew = abs(latest_stamp - timestamp_ms)
+    for candidate in latest.get("history", ()):
+        candidate_skew = abs(float(candidate["read_unix_ms"]) - timestamp_ms)
+        if candidate_skew < skew:
+            pose, skew = candidate, candidate_skew
+    if skew > MAX_POSE_SKEW_MS:
+        return "stale_pose", None
+
     angles = np.asarray(pose["waist_rad"], dtype=float)
-    speeds = np.asarray(pose["waist_speed_rad_s"], dtype=float)
-    if (angles.shape != (3,) or speeds.shape != (3,)
+    speeds = np.asarray([pose["waist_speed_rad_s"], latest["waist_speed_rad_s"]], dtype=float)
+    if (angles.shape != (3,) or speeds.shape != (2, 3)
             or not np.isfinite(angles).all() or not np.isfinite(speeds).all()):
         raise ValueError("Invalid waist joint telemetry")
-    pose_stamp_ms = float(pose["read_unix_ms"])
-    if not np.isfinite(pose_stamp_ms) or abs(pose_stamp_ms - timestamp_ms) > MAX_POSE_SKEW_MS:
-        return "stale_pose", None
-    if pose["mode_machine"] != 5 or pose["mode_pr"] != 0:
+    if any(sample["mode_machine"] != 5 or sample["mode_pr"] != 0 for sample in (pose, latest)):
         return "invalid_pose", None
     if np.any(np.abs(speeds) > 0.08):
         return "waist_moving", None
     return None, dict(zip(WAIST_JOINTS, angles))
+
+
+class CameraUnavailable(RuntimeError):
+    pass
 
 
 @contextmanager
@@ -60,17 +75,24 @@ def input_stream(args):
     if args.capture is None:
         yield sys.stdin.buffer
         return
-    command = [str(args.capture.resolve()), "1" if args.once else "0"]
+    capture_once = args.once and args.backend != "onnx"
+    command = [str(args.capture.resolve()), "1" if capture_once else "0"]
     if args.serial:
         command.append(args.serial)
     process = subprocess.Popen(command, stdout=subprocess.PIPE, bufsize=0)
     try:
-        yield process.stdout
-        if not args.once:
-            raise RuntimeError(f"Camera stream ended (exit {process.wait(timeout=2)})")
-        result = process.wait(timeout=2)
-        if result:
-            raise RuntimeError(f"Camera capture failed (exit {result})")
+        try:
+            yield process.stdout
+        except IncompleteStream:
+            if process.wait(timeout=2) == CAPTURE_RETRY_EXIT:
+                raise CameraUnavailable("Waiting for synchronized RGB-D or camera TF") from None
+            raise
+        if not args.once or capture_once:
+            result = process.wait(timeout=2)
+            if result == CAPTURE_RETRY_EXIT:
+                raise CameraUnavailable("Waiting for synchronized RGB-D or camera TF")
+            if not args.once or result:
+                raise RuntimeError(f"Camera stream ended (exit {result})")
     finally:
         if process.poll() is None:
             process.terminate()
@@ -80,6 +102,24 @@ def input_stream(args):
                 process.kill()
                 process.wait()
         process.stdout.close()
+
+
+@contextmanager
+def open_detector(args):
+    if args.backend == "onnx":
+        from onnx_detector import DockerOnnxDetector
+
+        model = args.model or ROOT / "models/yolo11n-seg-640.onnx"
+        with DockerOnnxDetector(model, args.confidence) as detector:
+            yield detector
+        return
+
+    model = args.model or ROOT / "models/yolo11n-seg.pt"
+    detector = CupDetector(model, device=args.device,
+                           confidence=args.confidence, image_size=args.image_size)
+    # Complete warm-up before the camera starts delivering timestamps.
+    detector.predict(np.zeros((480, 640, 3), dtype=np.uint8))
+    yield detector
 
 
 def run(args):
@@ -97,51 +137,68 @@ def run(args):
         mount_frame, transform_source = "torso_link", "measured"
     # Check the selected kinematic chain before opening the camera.
     urdf_path(robot, "pelvis", mount_frame, dict.fromkeys(WAIST_JOINTS, 0.0))
-    detector = CupDetector(args.model, device=args.device,
-                           confidence=args.confidence, image_size=args.image_size)
-    # Warm the model up before any camera timestamps are consumed.
-    detector.predict(np.zeros((480, 640, 3), dtype=np.uint8))
     settings = DepthSettings(min_m=0.25, max_m=2.0)
 
-    with input_stream(args) as source:
-        stream = Stream(source)
-        if stream.color_profile is not None:
-            if stream.color_profile.frame_id != "camera_color_optical_frame":
-                raise ValueError("Expected RGB-D in camera_color_optical_frame")
-        elif "D435I" not in stream.model.upper():
-            raise ValueError(f"Expected a RealSense D435i, got {stream.model}")
-        if args.serial and stream.serial != args.serial:
-            raise ValueError("Unexpected RealSense serial")
-        if args.calibration is None:
-            mount_from_color = d435_from_color(stream.depth_to_color)
-        else:
-            mount_from_color = load_torso_calibration(args.calibration)
-        emitted = False
-        for frame in latest_frames(stream):
-            age_ms = now_ms() - frame.timestamp_ms
-            status, joints = waist_sample(args.waist, frame.timestamp_ms, age_ms)
-            result = {"status": status}
-            if status is None:
-                base_from_color = urdf_path(robot, "pelvis", mount_frame, joints) @ mount_from_color
-                bgr = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR)
-                detections = detector.predict(bgr)
-                result = localize(frame, detections, stream.depth_to_color, base_from_color,
-                                  settings, zone, color_profile=stream.color_profile)
-            age_ms = now_ms() - frame.timestamp_ms
-            if not 0 <= age_ms <= MAX_AGE_MS:
-                result = {"status": "stale_frame"}
-            emit(dict(frame_id=FRAME_ID, timestamp_ms=frame.timestamp_ms, age_ms=round(age_ms),
-                      transform_source=transform_source, **result))
-            emitted = True
-            if args.once:
-                break
-        if not emitted:
-            raise RuntimeError("RGB-D source returned no frames")
+    with open_detector(args) as detector:
+        while True:
+            try:
+                with input_stream(args) as source:
+                    measure(args, source, detector, robot, mount_frame, transform_source, settings, zone)
+            except CameraUnavailable:
+                if args.once:
+                    raise
+                emit({"frame_id": FRAME_ID, "status": "camera_unavailable"})
+                time.sleep(1)
+            else:
+                return
+
+
+def measure(args, source, detector, robot, mount_frame, transform_source, settings, zone):
+    stream = Stream(source)
+    if stream.color_profile is not None:
+        if stream.color_profile.frame_id != "camera_color_optical_frame":
+            raise ValueError("Expected RGB-D in camera_color_optical_frame")
+    elif "D435I" not in stream.model.upper():
+        raise ValueError(f"Expected a RealSense D435i, got {stream.model}")
+    if args.serial and stream.serial != args.serial:
+        raise ValueError("Unexpected RealSense serial")
+    if args.calibration is None:
+        mount_from_color = d435_from_color(stream.depth_to_color)
+    else:
+        mount_from_color = load_torso_calibration(args.calibration)
+    emitted = False
+    retry_once = args.once and args.backend == "onnx" and args.capture is not None
+    retry_deadline = time.monotonic() + 3
+    for frame in latest_frames(stream):
+        age_ms = now_ms() - frame.timestamp_ms
+        status, joints = waist_sample(args.waist, frame.timestamp_ms, age_ms)
+        result = {"status": status}
+        if status is None:
+            base_from_color = urdf_path(robot, "pelvis", mount_frame, joints) @ mount_from_color
+            bgr = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR)
+            detections = detector.predict(bgr)
+            result = localize(frame, detections, stream.depth_to_color, base_from_color,
+                              settings, zone, color_profile=stream.color_profile)
+        age_ms = now_ms() - frame.timestamp_ms
+        if not 0 <= age_ms <= MAX_AGE_MS:
+            result = {"status": "stale_frame"}
+        if (retry_once and result["status"] in ("stale_frame", "stale_pose")
+                and time.monotonic() < retry_deadline):
+            continue
+        emit(dict(frame_id=FRAME_ID, timestamp_ms=frame.timestamp_ms, age_ms=round(age_ms),
+                  transform_source=transform_source, **result))
+        emitted = True
+        if args.once:
+            break
+    if not emitted and (args.once or args.capture is None):
+        raise RuntimeError("RGB-D source returned no frames")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default=ROOT / "models/yolo11n-seg.pt", type=Path)
+    parser.add_argument("--backend", choices=("pytorch", "onnx"), default="pytorch",
+                        help="Use PyTorch locally or CUDA ONNX Runtime in Docker")
+    parser.add_argument("--model", type=Path, help="Override the model file for the selected backend")
     parser.add_argument("--calibration", type=Path,
                         help="Use a measured camera mount from an explicit calibration JSON")
     parser.add_argument("--urdf", required=True, type=Path)
@@ -150,11 +207,16 @@ def main():
     parser.add_argument("--serial", help="librealsense serial of the calibrated camera")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--confidence", default=0.4, type=float)
-    parser.add_argument("--image-size", default=640, type=int)
+    parser.add_argument("--image-size", type=int,
+                        help="YOLO image size (default: 256 on ARM64 CPU, 640 otherwise)")
     parser.add_argument("--zone-min", type=float, nargs=3)
     parser.add_argument("--zone-max", type=float, nargs=3)
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
+    if args.backend == "onnx" and args.image_size is not None:
+        parser.error("The ONNX input size is set at export time; omit --image-size")
+    if args.image_size is None:
+        args.image_size = 256 if args.device == "cpu" and platform.machine() == "aarch64" else 640
     try:
         run(args)
     except BrokenPipeError:
@@ -171,7 +233,11 @@ def main():
 
 if __name__ == "__main__":
     def terminate(signum, _frame):
+        # The wrapper and terminal can both send a signal during cleanup.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         raise SystemExit(128 + signum)
 
+    signal.signal(signal.SIGINT, terminate)
     signal.signal(signal.SIGTERM, terminate)
     sys.exit(main())

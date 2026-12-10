@@ -15,7 +15,8 @@ from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from rgbd import ColorProfile, validate_extrinsics, write_aligned_frame, write_aligned_header
+from rgbd import (CAPTURE_RETRY_EXIT, ColorProfile, validate_extrinsics,
+                  write_aligned_frame, write_aligned_header)
 
 
 COLOR_TOPIC = "/camera/camera/color/image_raw"
@@ -91,14 +92,15 @@ class RgbdCapture(Node):
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.waiting_for_tf = False
-        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+        # Keep a few arrivals while Python handles the other RGB-D topics.
+        qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.subscribers = [
             message_filters.Subscriber(self, msg, topic, qos_profile=qos)
             for msg, topic in ((Image, COLOR_TOPIC), (Image, DEPTH_TOPIC),
                                (CameraInfo, CAMERA_INFO_TOPIC))
         ]
         self.sync = message_filters.ApproximateTimeSynchronizer(
-            self.subscribers, queue_size=5, slop=0.03
+            self.subscribers, queue_size=10, slop=0.03
         )
         self.sync.registerCallback(self.write_frame)
 
@@ -149,14 +151,13 @@ def main():
             deadline = 5 if capture.frames else 12
             if time.monotonic() - capture.last_frame > deadline:
                 if capture.waiting_for_tf and not capture.frames:
-                    raise RuntimeError(
-                        "No static TF camera_depth_optical_frame → color optical frame. "
-                        "Start the RealSense driver with publish_tf:=true."
-                    )
-                raise RuntimeError(
-                    "No synchronized messages on "
-                    f"{COLOR_TOPIC}, {DEPTH_TOPIC}, {CAMERA_INFO_TOPIC}"
-                )
+                    reason = ("No static TF camera_depth_optical_frame → color optical frame. "
+                              "Start the RealSense driver with publish_tf:=true.")
+                else:
+                    reason = ("No synchronized messages on "
+                              f"{COLOR_TOPIC}, {DEPTH_TOPIC}, {CAMERA_INFO_TOPIC}")
+                print(f"ROS RGB-D capture: {reason}", file=sys.stderr)
+                return CAPTURE_RETRY_EXIT
     except (BrokenPipeError, KeyboardInterrupt, ExternalShutdownException):
         return 0
     except (ValueError, RuntimeError) as error:

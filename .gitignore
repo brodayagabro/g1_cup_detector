@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 capture_diagnostics
 models/*.pt
+models/*.onnx
 models/*.partial
 *.rgbd
 /.cup_detector.env

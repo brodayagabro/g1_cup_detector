@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import struct
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
@@ -10,9 +11,9 @@ import numpy as np
 from depth import DepthSettings
 from detector import Detection
 from g1_geometry import d435_from_color
-from live_cup import waist_sample
+from live_cup import CameraUnavailable, input_stream, waist_sample
 from localize import load_torso_calibration, localize
-from rgbd import (ColorProfile, Frame, Stream, write_aligned_frame,
+from rgbd import (CAPTURE_RETRY_EXIT, ColorProfile, Frame, Stream, write_aligned_frame,
                   write_aligned_header)
 
 
@@ -117,9 +118,51 @@ class CupServiceTest(unittest.TestCase):
                        waist_rad=[0.1, 0, 0], waist_speed_rad_s=[0.09, 0, 0])
             path.write_text(json.dumps(row), encoding="utf-8")
             self.assertEqual(waist_sample(path, stamp, 100), ("waist_moving", None))
-            self.assertEqual(waist_sample(path, stamp + 251, 100), ("stale_pose", None))
             row["waist_speed_rad_s"] = [0, 0, 0]
             path.write_text(json.dumps(row), encoding="utf-8")
             status, joints = waist_sample(path, stamp, 100)
             self.assertIsNone(status)
             self.assertEqual(joints["waist_yaw_joint"], 0.1)
+            self.assertIsNone(waist_sample(path, stamp + 1000, 0)[0])
+            self.assertEqual(waist_sample(path, stamp + 1000, 1), ("stale_pose", None))
+            self.assertEqual(waist_sample(path, stamp - 1001, 100), ("stale_pose", None))
+
+    def test_selects_waist_sample_at_frame_time_and_checks_latest(self):
+        stamp = 1796918400123.0
+        frame_pose = dict(read_unix_ms=stamp, mode_machine=5, mode_pr=0,
+                          waist_rad=[0.1, 0, 0], waist_speed_rad_s=[0, 0, 0])
+        latest = dict(frame_pose, read_unix_ms=stamp + 300, waist_rad=[0.15, 0, 0],
+                      history=[frame_pose])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "waist.json"
+            path.write_text(json.dumps(latest), encoding="utf-8")
+            status, joints = waist_sample(path, stamp, 320)
+            self.assertIsNone(status)
+            self.assertEqual(joints["waist_yaw_joint"], 0.1)
+            latest["waist_speed_rad_s"] = [0.09, 0, 0]
+            path.write_text(json.dumps(latest), encoding="utf-8")
+            self.assertEqual(waist_sample(path, stamp, 320), ("waist_moving", None))
+
+    def test_retryable_capture_can_end_before_header_or_after_frames(self):
+        profile = ColorProfile("camera_color_optical_frame",
+                               (40., 0., 10., 0., 30., 10., 0., 0., 1.), (), "plumb_bob")
+        raw = io.BytesIO()
+        frame = fixture()
+        z = np.full((32, 32), 0.7, dtype=np.float32)
+        write_aligned_header(raw, 32, 32, profile)
+        write_aligned_frame(raw, frame.timestamp_ms, frame.rgb, z)
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "frame").write_bytes(raw.getvalue())
+            capture = folder / "capture"
+            args = SimpleNamespace(capture=capture, backend="onnx", once=False, serial=None)
+            for before_header in (True, False):
+                with self.subTest(before_header=before_header):
+                    send = '' if before_header else 'cat -- "$(dirname -- "$0")/frame"\n'
+                    capture.write_text(f"#!/bin/sh\n{send}exit {CAPTURE_RETRY_EXIT}\n")
+                    capture.chmod(0o755)
+                    with self.assertRaises(CameraUnavailable):
+                        with input_stream(args) as source:
+                            frames = list(Stream(source))
+                            self.assertEqual(len(frames), 1)

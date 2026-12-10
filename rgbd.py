@@ -8,13 +8,20 @@ from threading import Condition, Thread
 import numpy as np
 
 
+CAPTURE_RETRY_EXIT = 75  # EX_TEMPFAIL
+
+
+class IncompleteStream(ValueError):
+    pass
+
+
 def read_exact(source, size):
     data = bytearray(size)
     view = memoryview(data)
     while view:
         count = source.readinto(view)
         if not count:
-            raise ValueError("Incomplete RGB-D stream")
+            raise IncompleteStream("Incomplete RGB-D stream")
         view = view[count:]
     return data
 

@@ -20,10 +20,10 @@ Cyclone DDS, скачивает веса и сохраняет пути к Pytho
 
 На Ubuntu 22.04 при ошибке `ensurepip` установите системный пакет
 `sudo apt install python3.10-venv` и повторите `bash setup.sh`.
-Для GPU используйте инструкцию ниже.
+Для GPU в Docker перейдите сразу к разделу «GPU keks через ONNX Runtime».
 
 <details>
-<summary>Jetson Orin NX с JetPack 5.1.1 и CUDA 11.4</summary>
+<summary>Нативный PyTorch на Jetson Orin NX с JetPack 5.1.1 и CUDA 11.4</summary>
 
 Для PyTorch NVIDIA на этой версии JetPack нужен отдельный Python 3.8.
 На keks системный Python 3.10 используется для ROS и телеметрии.
@@ -108,7 +108,8 @@ export ROS_DOMAIN_ID=0 ROS_LOCALHOST_ONLY=0
 ros2 launch realsense2_camera rs_launch.py \
   camera_namespace:=camera camera_name:=camera \
   enable_color:=true enable_depth:=true \
-  enable_sync:=true align_depth.enable:=true publish_tf:=true
+  enable_sync:=true align_depth.enable:=true publish_tf:=true \
+  rgb_camera.color_profile:=640x480x15 depth_module.depth_profile:=640x480x15
 ```
 
 Два скрипта в `~` относятся к окружению keks. На другом G1 используйте
@@ -129,10 +130,13 @@ bash collect_acceptance.sh --once
 `/camera/camera/aligned_depth_to_color/image_raw`,
 `/camera/camera/aligned_depth_to_color/camera_info` и оптический TF камеры.
 
-`--probe` выдаёт число пикселей с валидной глубиной. `--once` обрабатывает
-один кадр. Для непрерывного захвата запустите
+`--probe` выдаёт число пикселей с валидной глубиной. `--once` выдаёт
+одну строку JSON. Для непрерывного захвата запустите
 `bash collect_acceptance.sh --live`. Остановка — `Ctrl+C`.
-Для GPU добавьте `--device 0`.
+Для CUDA в PyTorch добавьте `--device 0`. Для ONNX на keks используйте
+секцию ниже. На ARM64 с CPU модель по умолчанию
+обрабатывает вход размером 256 пикселей. `--image-size` меняет размер
+входа YOLO. Исходные кадры RGB-D сохраняют разрешение камеры.
 
 При `status: detected` поле `xyz_m` содержит координаты видимой поверхности
 стакана в метрах относительно `base_link` (`pelvis` в URDF). Как в palm,
@@ -141,6 +145,67 @@ bash collect_acceptance.sh --once
 При нескольких подходящих стаканах приходит `multiple_cups` без координат.
 `no_depth` означает, что глубина не прошла проверку. При `stale_frame`
 проверьте часы G1 и машины детектора, а также задержку доставки кадров.
+Детектор выбирает ближайший по времени образец из истории телеметрии
+пояса и допускает расхождение с кадром до 1 секунды. Для самого кадра
+действует лимит 350 мс от съёмки до результата.
+
+Если в `--live` пропадают синхронные кадры RGB-D, детектор выдаёт
+`camera_unavailable` без координат и повторно запускает захват.
+Проверьте настройки RealSense:
+
+```bash
+ros2 param get /camera/camera enable_sync
+ros2 param get /camera/camera align_depth.enable
+```
+
+Для диагностики начните с RGB и глубины 640×480 при 15 кадрах/с,
+как в команде запуска выше. Смена профиля требует перезапуска детектора.
+
+### GPU keks через ONNX Runtime
+
+Backend `onnx` запускает готовый образ `dustynv/onnxruntime:r35.3.1`
+через NVIDIA Container Runtime. Контейнер получает RGB и возвращает рамки
+и маски. Захват ROS, телеметрия и расчёт XYZ выполняются на хосте.
+На keks уже есть этот образ, NVIDIA Container Runtime, OpenCV и NumPy.
+Права на запуск `docker` нужны пользователю детектора.
+
+Если ONNX-файла ещё нет, на машине с рабочим окружением PyTorch экспортируйте
+веса один раз и скопируйте `models/yolo11n-seg-640.onnx` в каталог `models/`
+копии проекта на G1:
+
+```bash
+source .venv/bin/activate
+python download_model.py
+python -m pip install onnx==1.16.2
+python export_onnx.py
+```
+
+При первом развёртывании на G1 подключите ROS-окружение, как описано выше,
+и выполните:
+
+```bash
+docker image inspect dustynv/onnxruntime:r35.3.1 --format '{{.Id}}'
+bash setup.sh --onnx
+```
+
+`setup.sh --onnx` сохраняет пути к Python, SDK и URDF. Для этого можно
+использовать системный Python keks. PyTorch нужен на машине экспорта.
+Если проект на keks уже настроен, используйте существующую конфигурацию.
+
+С работающим драйвером RealSense запустите:
+
+```bash
+./collect_acceptance.sh --probe
+./collect_acceptance.sh --once --backend onnx
+./collect_acceptance.sh --live --backend onnx
+```
+
+При запуске сообщение `ONNX Runtime: CUDAExecutionProvider` в stderr
+подтверждает CUDA. Результаты JSONL выводятся в stdout.
+
+При необходимости добавьте те же `--zone-min` и `--zone-max`, что для CPU.
+Файл ONNX задаёт вход 640×640. Для другого размера передайте `--image-size`
+скрипту экспорта, а путь к полученному файлу — через `--model` при запуске.
 
 <details>
 <summary>Прямой USB-захват</summary>

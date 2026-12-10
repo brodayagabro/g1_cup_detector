@@ -11,13 +11,16 @@ fail() {
 }
 
 configure_only=false
+onnx=false
 case ${1-} in
     '') ;;
     --configure-only) configure_only=true ;;
+    --onnx) configure_only=true; onnx=true ;;
     -h|--help)
-        printf 'Использование: bash setup.sh [--configure-only]\n'
+        printf 'Использование: bash setup.sh [--configure-only|--onnx]\n'
         printf 'Создаёт .venv, устанавливает CPU-зависимости, загружает веса и сохраняет локальные пути.\n'
-        printf '--configure-only использует уже подготовленное окружение, например с CUDA.\n'
+        printf '%s\n' '--configure-only использует уже подготовленное окружение, например с CUDA.'
+        printf '%s\n' '--onnx настраивает готовый Python с NumPy и OpenCV для ONNX Runtime в Docker.'
         printf 'Локальные пути можно переопределить через CUP_URDF, UNITREE_SDK и CUP_TELEMETRY_PYTHON.\n'
         exit 0 ;;
     *) fail "неизвестный аргумент: $1" ;;
@@ -37,8 +40,9 @@ resolve_python() {
 model_ready() {
     "$1" -B -c '
 from importlib.util import find_spec
-raise SystemExit(not all(find_spec(name) for name in ("torch", "ultralytics", "cv2", "numpy")))
-' >/dev/null 2>&1
+import sys
+raise SystemExit(not all(find_spec(name) for name in sys.argv[1:]))
+' "${@:2}" >/dev/null 2>&1
 }
 
 telemetry_ready() {
@@ -73,10 +77,19 @@ if ! $configure_only; then
     fi
 fi
 
-model_python=$(resolve_python "${CUP_PYTHON:-$venv/bin/python}") ||
+default_python=$venv/bin/python
+if $onnx && [[ ! -x $default_python ]]; then
+    default_python=/usr/bin/python3
+fi
+model_python=$(resolve_python "${CUP_PYTHON:-$default_python}") ||
     fail 'не найден Python модели. Запустите setup.sh для CPU или укажите готовое окружение через CUP_PYTHON.'
-model_ready "$model_python" ||
-    fail 'В окружении модели отсутствует PyTorch, Ultralytics, OpenCV или NumPy.'
+if $onnx; then
+    model_ready "$model_python" cv2 numpy ||
+        fail 'Для ONNX на хосте нужны OpenCV и NumPy. Укажите готовое окружение через CUP_PYTHON.'
+else
+    model_ready "$model_python" torch ultralytics cv2 numpy ||
+        fail 'В окружении модели отсутствует PyTorch, Ultralytics, OpenCV или NumPy.'
+fi
 
 urdf_name=g1_29dof_rev_1_0_with_inspire_hand_FTP.urdf
 urdf=${CUP_URDF:-}

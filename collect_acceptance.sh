@@ -32,7 +32,7 @@ fi
 python=${CUP_PYTHON:-$app/.venv/bin/python}
 sdk=${UNITREE_SDK:-$HOME/unitree_sdk2_python}
 urdf=${CUP_URDF:-$HOME/g1_29dof_rev_1_0_with_inspire_hand_FTP.urdf}
-model=${CUP_MODEL:-$app/models/yolo11n-seg.pt}
+model=${CUP_MODEL:-}
 ros_capture="$app/ros_rgbd_capture.py"
 capture=${CUP_CAPTURE:-$ros_capture}
 if [[ $mode == --probe ]]; then
@@ -85,8 +85,8 @@ trap 'exit 129' HUP
 
 command -v "$python" >/dev/null || fail "не найден Python модели: $python"
 [[ -x $telemetry_python && -d $sdk/unitree_sdk2py ]] || fail 'не найден Unitree SDK или его Python'
-[[ -x $capture && -r $model && -r $urdf ]] ||
-    fail 'нужны программа захвата, веса YOLO и URDF. См. README.'
+[[ -x $capture && -r $urdf ]] ||
+    fail 'нужны программа захвата и URDF. См. README.'
 
 if $manage_video; then
     [[ ! $capture -ef $ros_capture ]] || fail '--manage-video применяется только с прямым USB-захватом через CUP_CAPTURE'
@@ -129,7 +129,8 @@ if $manage_video; then
     fi
 fi
 
-options=(--model "$model" --urdf "$urdf" --waist "$run/waist.json" --capture "$capture")
+options=(--urdf "$urdf" --waist "$run/waist.json" --capture "$capture")
+if [[ -n $model ]]; then options+=(--model "$model"); fi
 if [[ -n $calibration ]]; then options+=(--calibration "$calibration"); fi
 if [[ $mode == --once ]]; then options+=(--once); fi
 OMP_NUM_THREADS=${CUP_THREADS:-2} MKL_NUM_THREADS=${CUP_THREADS:-2} \

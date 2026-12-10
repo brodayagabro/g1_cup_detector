@@ -1,5 +1,6 @@
 """Receive G1 waist state over DDS without publishing robot commands."""
 
+from collections import deque
 import json
 from pathlib import Path
 import sys
@@ -28,12 +29,15 @@ def main(path):
     sub.Init(receive, 1)
     staged = path.with_suffix(".tmp")
     previous = None
+    history = deque(maxlen=16)
     try:
         while True:
             latest = current
             if latest is not None and latest is not previous:
-                staged.write_text(json.dumps(latest, allow_nan=False), encoding="utf-8")
+                payload = dict(latest, history=list(history))
+                staged.write_text(json.dumps(payload, allow_nan=False), encoding="utf-8")
                 staged.replace(path)
+                history.append(latest)
                 previous = latest
             time.sleep(0.04)
     finally:
