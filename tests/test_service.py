@@ -8,10 +8,10 @@ import unittest
 
 import numpy as np
 
-from depth import DepthSettings
+from depth import DepthSettings, surface_sample
 from detector import Detection
 from g1_geometry import d435_from_color
-from live_cup import CameraUnavailable, input_stream, waist_sample
+from live_cup import MAX_AGE_MS, CameraUnavailable, input_stream, waist_sample
 from localize import load_torso_calibration, localize
 from rgbd import (CAPTURE_RETRY_EXIT, ColorProfile, Frame, Stream, write_aligned_frame,
                   write_aligned_header)
@@ -50,8 +50,8 @@ class CupServiceTest(unittest.TestCase):
         result = localize(frame, [detection], IDENTITY_EXTRINSICS, calibration,
                           DepthSettings(), None)
         self.assertEqual(result["status"], "detected")
-        self.assertEqual(result["pixel"], [16, 16])
-        expected = calibration[:3, :3] @ [0, 0, 0.7] + calibration[:3, 3]
+        self.assertEqual(result["pixel"], [16, 27])
+        expected = calibration[:3, :3] @ [0, 11 / 30, 0.7] + calibration[:3, 3]
         np.testing.assert_allclose(result["xyz_m"], expected, atol=1e-6)
 
     def test_ros_aligned_depth_deprojects_in_color_frame(self):
@@ -73,8 +73,8 @@ class CupServiceTest(unittest.TestCase):
         result = localize(aligned, [detection], stream.depth_to_color, np.eye(4),
                           DepthSettings(), None, color_profile=stream.color_profile)
         self.assertEqual(result["status"], "detected")
-        self.assertEqual(result["pixel"], [16, 16])
-        np.testing.assert_allclose(result["xyz_m"], [0.105, 0.14, 0.7], atol=1e-6)
+        self.assertEqual(result["pixel"], [16, 27])
+        np.testing.assert_allclose(result["xyz_m"], [0.105, 17 * 0.7 / 30, 0.7], atol=1e-6)
 
     def test_ros_stream_carries_factory_extrinsics_for_nominal_mount(self):
         profile = ColorProfile("camera_color_optical_frame",
@@ -109,11 +109,22 @@ class CupServiceTest(unittest.TestCase):
         self.assertEqual(result["detected_2d"], 1)
         self.assertNotIn("xyz_m", result)
 
+    def test_depth_uses_the_full_width_of_the_bottom_band(self):
+        depth = np.full((100, 100), 1.2, dtype=np.float32)
+        depth[78:90, 5:95] = 0.5
+        depth[78:90, 35:65] = 0.0
+
+        sample = surface_sample(depth, (5, 10, 95, 90), DepthSettings())
+
+        self.assertAlmostEqual(sample["depth_m"], 0.5)
+        self.assertEqual(sample["valid_pixels"], 12 * 60)
+        self.assertEqual(sample["pixel"], (65, 83))
+
     def test_old_frames_and_waist_motion_never_return_joints(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "waist.json"
             stamp = 1796918400123.0
-            self.assertEqual(waist_sample(path, stamp, 351), ("stale_frame", None))
+            self.assertEqual(waist_sample(path, stamp, MAX_AGE_MS + 1), ("stale_frame", None))
             row = dict(read_unix_ms=stamp, mode_machine=5, mode_pr=0,
                        waist_rad=[0.1, 0, 0], waist_speed_rad_s=[0.09, 0, 0])
             path.write_text(json.dumps(row), encoding="utf-8")

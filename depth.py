@@ -1,6 +1,7 @@
 """Cup depth filtering adapted from g1_cup_detection (see NOTICE.md)."""
 
 from dataclasses import dataclass
+from math import ceil
 
 import numpy as np
 
@@ -11,19 +12,18 @@ class DepthSettings:
     max_m: float = 3.0
     minimum_pixels: int = 20
     min_valid_fraction: float = 0.6
-    roi_fraction: float = 0.3
-    max_roi_size_px: int = 31
+    roi_height_fraction: float = 0.15
     max_mad_m: float = 0.015
     max_spread_m: float = 0.06
     mask_erosion_px: int = 2
 
     def __post_init__(self):
         numbers = [self.min_m, self.max_m, self.min_valid_fraction,
-                   self.roi_fraction, self.max_mad_m, self.max_spread_m]
+                   self.roi_height_fraction, self.max_mad_m, self.max_spread_m]
         if (not np.isfinite(numbers).all() or not 0 < self.min_m < self.max_m
                 or not 0 < self.min_valid_fraction <= 1
-                or not 0 < self.roi_fraction <= 1
-                or min(self.minimum_pixels, self.max_roi_size_px) < 1
+                or not 0 < self.roi_height_fraction <= 1
+                or self.minimum_pixels < 1
                 or self.mask_erosion_px < 0 or min(self.max_mad_m, self.max_spread_m) <= 0):
             raise ValueError('Invalid depth quality settings')
 
@@ -33,7 +33,7 @@ class InvalidDepth(ValueError):
 
 
 def surface_sample(depth, box, settings, mask=None):
-    """Robust depth inside a small central ROI, restricted to an instance mask.
+    """Robust depth in the bottom band of the box, restricted to an instance mask.
 
     Dense background behind transparent glass can still pass these checks.
     Missing depth is never interpolated or replaced with a constant.
@@ -46,13 +46,11 @@ def surface_sample(depth, box, settings, mask=None):
     x1, y1, x2, y2 = map(float, box)
     if x2 <= x1 or y2 <= y1 or x2 <= 0 or y2 <= 0 or x1 >= w or y1 >= h:
         raise InvalidDepth('bbox_outside_image')
-    # Clip before choosing the central region of the visible detection.
     x1, y1, x2, y2 = max(0., x1), max(0., y1), min(float(w), x2), min(float(h), y2)
-    cx, cy = (x1+x2)/2, (y1+y2)/2
-    rw = max(1, min(settings.max_roi_size_px, int((x2-x1)*settings.roi_fraction)))
-    rh = max(1, min(settings.max_roi_size_px, int((y2-y1)*settings.roi_fraction)))
-    left, top = max(0, int(cx-rw/2)), max(0, int(cy-rh/2))
-    right, bottom = min(w, left+rw), min(h, top+rh)
+    left, right = int(x1), ceil(x2)
+    top = int(y2 - (y2 - y1) * settings.roi_height_fraction)
+    bottom = ceil(y2)
+    cx, cy = (x1 + x2) / 2, (top + bottom - 1) / 2
     region = depth[top:bottom, left:right]
     allowed = np.ones(region.shape, dtype=bool)
     if mask is not None:
