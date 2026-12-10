@@ -233,3 +233,85 @@ CUP_CAPTURE="$PWD/capture_diagnostics" bash collect_acceptance.sh --live
 G1, доступен `--manage-video` с интерактивным SSH и `sudo`.
 
 </details>
+
+## Ограничение метода
+
+Метод рассчитан на стаканы, стоящие вертикально на столе. Для распознавания
+камере должен быть виден верхний край стакана (горлышко).
+
+## Для разработчиков
+
+### Ветки
+
+| Ветка | Содержимое |
+| --- | --- |
+| `main` | Ветка по умолчанию на GitHub. В ней лежит начальный README. |
+| `codex/g1-cup-detector` | Рабочая ветка с детектором, инструкциями и тестами. Используйте её для разработки и запуска на G1. |
+
+После нового клонирования переключитесь на рабочую ветку этой командой.
+
+```bash
+git switch --track origin/codex/g1-cup-detector
+```
+
+Держите рабочую копию на G1 на той же ветке. Опубликованные изменения
+забирайте командой `git pull --ff-only`.
+
+### Как проходит кадр
+
+Драйвер RealSense публикует RGB, выровненную глубину и `CameraInfo`.
+Захват передаёт синхронные кадры Python-процессу. YOLO11n-seg возвращает
+рамки и маски классов `cup` и `wine glass`. По пикселям маски в нижних 15%
+рамки детектор выбирает глубину и вычисляет 3D-точку. Затем применяет
+преобразование камеры, кинематику из URDF и позу пояса на момент кадра.
+Результат выходит в stdout в формате JSONL. При `detected` поле `xyz_m`
+содержит точку поверхности стакана в метрах относительно `base_link`
+(`pelvis` в URDF).
+
+### Карта файлов
+
+| Файл | Назначение |
+| --- | --- |
+| [`setup.sh`](setup.sh) | Настраивает окружение и записывает локальные пути к Python, Unitree SDK2 и URDF в `.cup_detector.env`. |
+| [`collect_acceptance.sh`](collect_acceptance.sh) | Точка запуска. `--probe` проверяет RGB-D, `--once` выдаёт один результат, `--live` запускает непрерывный детектор. |
+| [`ros_rgbd_capture.py`](ros_rgbd_capture.py) | Подписывается на три ROS-топика камеры, синхронизирует кадры и берёт заводское преобразование между оптическими кадрами из TF. |
+| [`capture.cpp`](capture.cpp), [`build-g1-capture.sh`](build-g1-capture.sh) | Альтернативный захват RealSense напрямую по USB и сборка программы `capture_diagnostics`. Выбирается через `CUP_CAPTURE`. |
+| [`rgbd.py`](rgbd.py) | Читает бинарные форматы захвата `G1RGBD02` (выровненная глубина из ROS) и `G1RGBD01` (облако точек из USB-захвата). При непрерывной обработке хранит последний непрочитанный кадр. |
+| [`detector.py`](detector.py) | Запускает YOLO через PyTorch и возвращает класс, уверенность, рамку и маску в общем для двух режимов формате. |
+| [`onnx_detector.py`](onnx_detector.py) | Запускает ONNX Runtime с CUDA в Docker. Меняет размер RGB на входе модели и возвращает рамки и маски в координатах исходного кадра. |
+| [`live_cup.py`](live_cup.py) | Ведёт цикл детекции, проверяет свежесть кадра и позы, переподключает захват при обрыве и печатает JSONL. |
+| [`depth.py`](depth.py) | Выбирает пиксель и медианную глубину по маске стакана, отбрасывает измерения с недостатком данных или большим разбросом. |
+| [`localize.py`](localize.py) | Переводит пиксель с глубиной в 3D-точку, применяет преобразование до базы робота и проверяет рабочую зону. |
+| [`g1_geometry.py`](g1_geometry.py) | Вычисляет преобразования по URDF и углам суставов пояса G1. |
+| [`waist_live.py`](waist_live.py) | Читает `rt/lf/lowstate` через Unitree SDK2 и сохраняет короткую историю позы пояса. |
+| [`download_model.py`](download_model.py), [`models/yolo11n-seg.metadata.json`](models/yolo11n-seg.metadata.json) | Скачивают веса `.pt` и задают источник и контрольную сумму для их проверки. |
+| [`export_onnx.py`](export_onnx.py) | Экспортирует веса PyTorch в ONNX с фиксированным размером входа. |
+| [`calibration/keks.json`](calibration/keks.json) | Измеренное преобразование для крепления камеры keks. Подключается явно через `--calibration`. |
+| [`tests/test_service.py`](tests/test_service.py), [`tests/test_onnx_detector.py`](tests/test_onnx_detector.py) | Проверяют работу с RGB-D, выбор глубины и позы, пересчёт координат и декодирование рамок и масок ONNX. |
+| [`NOTICE.md`](NOTICE.md), [`LICENSE`](LICENSE) | Описывают происхождение компонентов и применимые условия лицензирования. |
+
+### Зависимости и проверка
+
+| Режим | Что требуется |
+| --- | --- |
+| ROS-захват | ROS 2 Humble, системный Python с NumPy, `rclpy`, `message_filters`, `sensor_msgs` и `tf2_ros`, запущенный `realsense2_camera`. |
+| Координаты в системе G1 | Unitree SDK2 Python, Cyclone DDS и URDF конкретной комплектации робота. Эти пути задаются при настройке проекта. |
+| PyTorch на CPU | [`requirements.txt`](requirements.txt) задаёт NumPy, OpenCV и Ultralytics. [`requirements-cpu.txt`](requirements-cpu.txt) добавляет совместимые сборки PyTorch и Torchvision для x86-64 и ARM64. `bash setup.sh` создаёт `.venv` и устанавливает зависимости CPU-режима. |
+| ONNX на GPU keks | NumPy и OpenCV на хосте, Docker с NVIDIA Container Runtime и локальный образ `dustynv/onnxruntime:r35.3.1`. Для настройки путей используйте `bash setup.sh --onnx`. |
+| Экспорт ONNX | PyTorch, Ultralytics, пакет `onnx` и исходные веса `.pt` на машине экспорта. |
+| Прямой USB-захват | `g++`, заголовки и библиотека `librealsense2`. |
+
+`.venv/`, `.cup_detector.env` и веса `models/*.pt` и `models/*.onnx`
+хранятся локально. Требования и скрипты воспроизводят окружение, а веса
+скачиваются или экспортируются отдельно.
+
+В подготовленном окружении запустите модульные тесты.
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Модульные тесты запускаются без камеры и робота. При проверке на keks
+`./collect_acceptance.sh --probe` проверяет источник RGB-D, а
+`./collect_acceptance.sh --once --backend onnx` проверяет полный проход
+от камеры до JSONL.
