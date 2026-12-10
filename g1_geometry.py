@@ -3,6 +3,7 @@
 import numpy as np
 
 
+DEPTH_OPTICAL_IN_MOUNT = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]], dtype=float)
 WAIST_JOINTS = ("waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint")
 
 
@@ -63,3 +64,13 @@ def urdf_path(robot, root, tip, positions):
         matrix = matrix @ transform(rotation_about([float(v) for v in axis_xyz.split()], angle),
                                     [0, 0, 0])
     return matrix
+
+
+def d435_from_color(depth_to_color):
+    """Use the nominal D435 depth origin and the factory depth-to-color transform."""
+    extrinsics = np.asarray(depth_to_color, dtype=float)
+    if extrinsics.shape != (12,) or not np.isfinite(extrinsics).all():
+        raise ValueError("RGB-D input has no factory depth-to-color extrinsics")
+    depth_in_mount = transform(DEPTH_OPTICAL_IN_MOUNT, [0, 0, 0])
+    color_from_depth = transform(extrinsics[:9].reshape((3, 3), order="F"), extrinsics[9:])
+    return depth_in_mount @ np.linalg.inv(color_from_depth)

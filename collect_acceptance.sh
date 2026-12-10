@@ -3,7 +3,7 @@ set -euo pipefail
 
 app=$(cd -- "$(dirname -- "$0")" && pwd)
 usage() {
-    printf 'Использование: %s --live|--once [--manage-video] [параметры live_cup.py]\n' "$0"
+    printf 'Использование: %s --probe | --live|--once [--manage-video] [параметры live_cup.py]\n' "$0"
 }
 fail() {
     printf 'G1 cup: %s\n' "$*" >&2
@@ -13,7 +13,7 @@ fail() {
 
 mode=${1-}
 case "$mode" in
-    --live|--once) shift ;;
+    --probe|--live|--once) shift ;;
     -h|--help) usage; exit ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -23,12 +23,24 @@ if [[ ${1-} == --manage-video ]]; then
     shift
 fi
 
+# Legacy setup files could contain a default calibration. Use only a caller's override.
+calibration=${CUP_CALIBRATION:-}
+if [[ -r $app/.cup_detector.env ]]; then
+    source "$app/.cup_detector.env"
+fi
+
 python=${CUP_PYTHON:-python3}
 sdk=${UNITREE_SDK:-$HOME/unitree_sdk2_python}
 urdf=${CUP_URDF:-$HOME/g1_29dof_rev_1_0_with_inspire_hand_FTP.urdf}
 model=${CUP_MODEL:-$app/models/yolo11n-seg.pt}
-calibration=${CUP_CALIBRATION:-$app/calibration/keks.json}
-capture=${CUP_CAPTURE:-$app/capture_diagnostics}
+ros_capture="$app/ros_rgbd_capture.py"
+capture=${CUP_CAPTURE:-$ros_capture}
+if [[ $mode == --probe ]]; then
+    [[ $# == 0 && $manage_video == false ]] || fail '--probe запускается без аргументов'
+    [[ -x $capture ]] || fail 'не найдена программа захвата'
+    "$capture" 1 | /usr/bin/python3 -B "$app/rgbd.py"
+    exit
+fi
 telemetry_python=${CUP_TELEMETRY_PYTHON:-/usr/bin/python3}
 mscli=/unitree/sbin/mscli
 video_service=video_hub_pc4
@@ -73,10 +85,11 @@ trap 'exit 129' HUP
 
 command -v "$python" >/dev/null || fail "не найден Python модели: $python"
 [[ -x $telemetry_python && -d $sdk/unitree_sdk2py ]] || fail 'не найден Unitree SDK или его Python'
-[[ -x $capture && -r $model && -r $urdf && -r $calibration ]] ||
-    fail 'нужны программа захвата, веса YOLO, URDF и калибровка. См. README.'
+[[ -x $capture && -r $model && -r $urdf ]] ||
+    fail 'нужны программа захвата, веса YOLO и URDF. См. README.'
 
 if $manage_video; then
+    [[ ! $capture -ef $ros_capture ]] || fail '--manage-video применяется только с прямым USB-захватом через CUP_CAPTURE'
     [[ -t 0 && -x $mscli ]] || fail '--manage-video требует TTY и штатного менеджера сервисов G1'
     pgrep -x videohub_pc4 >/dev/null || fail 'штатный видеопроцесс G1 не обнаружен'
     read -r -p 'Штатное видео будет временно остановлено. Enter запускает детектор. ' || exit 1
@@ -116,8 +129,8 @@ if $manage_video; then
     fi
 fi
 
-options=(--model "$model" --urdf "$urdf" --waist "$run/waist.json"
-         --calibration "$calibration" --capture "$capture")
+options=(--model "$model" --urdf "$urdf" --waist "$run/waist.json" --capture "$capture")
+if [[ -n $calibration ]]; then options+=(--calibration "$calibration"); fi
 if [[ $mode == --once ]]; then options+=(--once); fi
 OMP_NUM_THREADS=${CUP_THREADS:-2} MKL_NUM_THREADS=${CUP_THREADS:-2} \
     OPENBLAS_NUM_THREADS=1 "$python" -B "$app/live_cup.py" "${options[@]}" "$@" &

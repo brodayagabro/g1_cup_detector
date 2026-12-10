@@ -5,3 +5,5 @@ capture_diagnostics
 models/*.pt
 models/*.partial
 *.rgbd
+/.cup_detector.env
+/.cup_detector.env.*

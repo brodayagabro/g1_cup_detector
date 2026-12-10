@@ -9,9 +9,11 @@ import numpy as np
 
 from depth import DepthSettings
 from detector import Detection
+from g1_geometry import d435_from_color
 from live_cup import waist_sample
 from localize import load_torso_calibration, localize
-from rgbd import Frame, Stream
+from rgbd import (ColorProfile, Frame, Stream, write_aligned_frame,
+                  write_aligned_header)
 
 
 IDENTITY_EXTRINSICS = np.r_[np.eye(3).ravel(), np.zeros(3)].astype("<f4")
@@ -50,6 +52,51 @@ class CupServiceTest(unittest.TestCase):
         self.assertEqual(result["pixel"], [16, 16])
         expected = calibration[:3, :3] @ [0, 0, 0.7] + calibration[:3, 3]
         np.testing.assert_allclose(result["xyz_m"], expected, atol=1e-6)
+
+    def test_ros_aligned_depth_deprojects_in_color_frame(self):
+        frame = fixture()
+        profile = ColorProfile("camera_color_optical_frame",
+                               (40., 0., 10., 0., 30., 10., 0., 0., 1.), (), "plumb_bob")
+        raw = io.BytesIO()
+        write_aligned_header(raw, 32, 32, profile)
+        z = np.full((32, 32), 0.7, dtype=np.float32)
+        write_aligned_frame(raw, frame.timestamp_ms, frame.rgb, z)
+        raw.seek(0)
+        stream = Stream(raw)
+        self.assertEqual(stream.color_profile, profile)
+        self.assertIsNone(stream.depth_to_color)
+        aligned, = list(stream)
+        np.testing.assert_array_equal(aligned.depth_m, z)
+
+        detection = Detection("cup", 0.9, (2, 2, 30, 30))
+        result = localize(aligned, [detection], stream.depth_to_color, np.eye(4),
+                          DepthSettings(), None, color_profile=stream.color_profile)
+        self.assertEqual(result["status"], "detected")
+        self.assertEqual(result["pixel"], [16, 16])
+        np.testing.assert_allclose(result["xyz_m"], [0.105, 0.14, 0.7], atol=1e-6)
+
+    def test_ros_stream_carries_factory_extrinsics_for_nominal_mount(self):
+        profile = ColorProfile("camera_color_optical_frame",
+                               (40., 0., 10., 0., 30., 10., 0., 0., 1.), (), "plumb_bob")
+        raw = io.BytesIO()
+        extrinsics = IDENTITY_EXTRINSICS.copy()
+        extrinsics[9:] = (0.015, 0, 0)
+        write_aligned_header(raw, 32, 32, profile, extrinsics)
+        raw.seek(0)
+        stream = Stream(raw)
+        np.testing.assert_array_equal(stream.depth_to_color, extrinsics)
+        expected = [0.7, 0.015, 0.]
+        np.testing.assert_allclose(d435_from_color(stream.depth_to_color) @ [0., 0., .7, 1.],
+                                   [*expected, 1.], atol=1e-6)
+
+    def test_multiple_valid_cups_return_no_coordinates(self):
+        frame = fixture()
+        detection = Detection("cup", 0.9, (2, 2, 30, 30))
+        result = localize(frame, [detection, detection], IDENTITY_EXTRINSICS,
+                          np.eye(4), DepthSettings(), None)
+        self.assertEqual(result["status"], "multiple_cups")
+        self.assertEqual(result["detected_2d"], 2)
+        self.assertNotIn("xyz_m", result)
 
     def test_invalid_depth_is_reported_without_point(self):
         frame = fixture()

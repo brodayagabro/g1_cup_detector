@@ -1,105 +1,167 @@
-# Детектор стакана для Unitree G1
+# Детектор стаканов для Unitree G1
 
-Самостоятельный процесс с таким же интерфейсом stdout, как у
-[g1_palm_detector](https://github.com/Gor513/g1_palm_detector). Захват RGB-D
-работает на RealSense D435i, YOLO11n-seg распознаёт классы cup и wine glass,
-а глубина даёт 3D-точку видимой поверхности. Для координат используются
-измеренное крепление камеры keks и текущие углы пояса из rt/lf/lowstate.
-В выходном JSON база обозначена как base_link, в URDF это pelvis.
-Оси направлены вперёд, влево и вверх. Для запуска хватает камеры, Unitree SDK и
-инференса. Процесс записывает результат в stdout и читает телеметрию.
-Калибровочные кадры и команды движения ему не нужны.
+Детектор читает RGB-D из ROS 2, находит стакан с помощью YOLO11n-seg
+и выдаёт его координаты в JSONL.
+Для запуска нужны ROS 2 Humble, работающий драйвер RealSense на G1 и Unitree SDK2.
+Команды выполняйте из корня проекта, если отдельно не указан другой каталог.
 
-## Подготовка
+## 1. Создайте окружение
 
-Проект размещён в ~/g1/g1_cup_detector в Ubuntu 22.04. При переносе копируйте
-эту директорию как отдельный проект, включая calibration/keks.json.
-Калибровка привязана к установленной D435i на keks. Для другого крепления
-передайте свой принятый файл через CUP_CALIBRATION.
+На Linux x86-64, включая WSL, для запуска на CPU:
 
-На роботе нужны g++, заголовки и библиотека librealsense2, доступ к RealSense,
-Unitree SDK2 Python со штатным Cyclone DDS, URDF своего G1 и отдельное
-Python-окружение модели. Скрипт сборки ищет librealsense2 через pkg-config,
-Humble, Noetic и /usr/local.
+```bash
+conda create -n g1-cup-detector python=3.10
+conda activate g1-cup-detector
+```
 
-~~~
+Для Jetson с JetPack 5.1.1 используйте команды из сворачиваемого раздела ниже.
+
+## 2. Установите зависимости и скачайте веса
+
+В активированном окружении на x86-64:
+
+```bash
+python -m pip install -r requirements-cpu.txt
+python download_model.py
+```
+
+<details>
+<summary>Jetson Orin NX с JetPack 5.1.1 и CUDA 11.4</summary>
+
+Для PyTorch NVIDIA на этой версии JetPack нужен Python 3.8.
+Сборка Torchvision использует CUDA 11.4 и GCC 10, которые уже есть на keks.
+[JetPack 5.1.1](https://developer.nvidia.com/embedded/jetpack-sdk-511) · [Сборки PyTorch и версии Torchvision](https://forums.developer.nvidia.com/t/pytorch-for-jetson/72048)
+
+```bash
+conda create --override-channels -c conda-forge -n g1-cup-jetpack5 python=3.8.20 pip
+conda activate g1-cup-jetpack5
+python -m pip install 'setuptools>=65,<70' wheel 'numpy==1.24.4'
+torch_wheel='https://developer.download.nvidia.com/compute/redist/jp/v511/pytorch/torch-2.0.0+nv23.05-cp38-cp38-linux_aarch64.whl'
+python -m pip install "$torch_wheel"
+CC=/usr/bin/gcc-10 CXX=/usr/bin/g++-10 CUDA_HOME=/usr/local/cuda-11.4 \
+  FORCE_CUDA=1 TORCH_CUDA_ARCH_LIST=8.7 BUILD_VERSION=0.15.1 MAX_JOBS=2 \
+  TORCHVISION_USE_FFMPEG=0 TORCHVISION_USE_VIDEO_CODEC=0 \
+  python -m pip install --no-build-isolation --no-deps \
+  https://github.com/pytorch/vision/archive/refs/tags/v0.15.1.tar.gz
+python -m pip install 'numpy==1.24.4' 'opencv-python==4.10.0.84' 'ultralytics==8.3.40'
+python -m pip check
+python download_model.py
+```
+
+Проверьте CUDA и операцию NMS перед запуском с `--device 0`.
+
+```bash
+python - <<'PY'
+import torch
+import torchvision
+
+assert torch.cuda.is_available(), 'CUDA недоступна'
+boxes = torch.tensor([[0.0, 0.0, 10.0, 10.0]], device='cuda')
+scores = torch.tensor([0.9], device='cuda')
+assert torchvision.ops.nms(boxes, scores, 0.5).tolist() == [0]
+print(torch.cuda.get_device_name(0), '— CUDA и NMS работают')
+PY
+```
+
+</details>
+
+## 3. Выполните setup
+
+```bash
+bash setup.sh
+```
+
+Скрипт находит Python модели, URDF, Unitree SDK и Python для
+телеметрии. Он сохраняет абсолютные пути в `.cup_detector.env`.
+Детектор читает этот файл автоматически. Если `setup.sh` не нашёл нужный
+файл, передайте путь явно, например `CUP_URDF=../robot.urdf bash setup.sh`.
+
+## 4. Проверьте привязку камеры
+
+Штатный запуск использует геометрию ''' + chr(96) + '''g1_palm_detector''' + chr(96) + '''.
+Положение крепления ''' + chr(96) + '''d435_link''' + chr(96) + ''' берётся из URDF, углы пояса —
+из телеметрии G1, а заводское преобразование между оптическими кадрами
+глубины и RGB — из ''' + chr(96) + '''/tf_static''' + chr(96) + ''' драйвера RealSense. Для каждого
+кадра эта цепочка переводит точку в ''' + chr(96) + '''pelvis''' + chr(96) + '''. В JSON этот
+режим помечен как ''' + chr(96) + '''transform_source: urdf_nominal''' + chr(96) + '''.
+Шахматная доска и JSON для этого режима не нужны. Точность привязки
+зависит от совпадения реального крепления с URDF.
+
+Для отдельного прогона с измеренным креплением можно явно передать
+''' + chr(96) + '''--calibration calibration/keks.json''' + chr(96) + '''. Этот файл относится
+к конкретной камере и креплению keks.
+
+## 5. Запустите камеру и детектор
+
+### На G1
+
+Используйте установленный ROS-пакет `realsense2_camera`. На keks он уже
+установлен. В SSH-терминале подключите ROS и запустите драйвер:
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/ros2_humble/ros2-linux/setup.bash
+source ~/unitree_ros2/setup.sh
+export ROS_DOMAIN_ID=0 ROS_LOCALHOST_ONLY=0
+
+ros2 launch realsense2_camera rs_launch.py \
+  camera_namespace:=camera camera_name:=camera \
+  enable_color:=true enable_depth:=true \
+  enable_sync:=true align_depth.enable:=true publish_tf:=true
+```
+
+Два скрипта в `~` относятся к окружению keks. На другом G1 используйте
+его ROS-окружение. Если драйвер уже запущен с этими настройками,
+переходите к проверке потока.
+
+### На машине с детектором
+
+```bash
+source /opt/ros/humble/setup.bash
+export ROS_DOMAIN_ID=0 ROS_LOCALHOST_ONLY=0
+bash collect_acceptance.sh --probe
+bash collect_acceptance.sh --once
+```
+
+Используйте тот же `ROS_DOMAIN_ID`, что у драйвера. Детектор читает
+`/camera/camera/color/image_raw`,
+`/camera/camera/aligned_depth_to_color/image_raw`,
+`/camera/camera/aligned_depth_to_color/camera_info` и оптический TF камеры.
+
+`--probe` выдаёт число пикселей с валидной глубиной. `--once` обрабатывает
+один кадр. Для непрерывного захвата запустите
+`bash collect_acceptance.sh --live`. Остановка — `Ctrl+C`.
+Для GPU добавьте `--device 0`.
+
+При `status: detected` поле `xyz_m` содержит координаты видимой поверхности
+стакана в метрах относительно `base_link` (`pelvis` в URDF). Как в palm,
+рабочая зона по умолчанию `[0.29, -0.17, 0.11]` — `[0.47, 0.18, 0.285]` м.
+Для своей зоны передайте `--zone-min X Y Z --zone-max X Y Z`.
+При нескольких подходящих стаканах приходит `multiple_cups` без координат.
+`no_depth` означает, что глубина не прошла проверку. При `stale_frame`
+проверьте часы G1 и машины детектора, а также задержку доставки кадров.
+
+<details>
+<summary>Прямой USB-захват</summary>
+
+На Ubuntu 22.04 с ROS 2 Humble проверьте `dpkg-query -W ros-humble-librealsense2`.
+Если пакета нет, установите его из APT-репозитория ROS 2:
+
+```bash
+sudo apt update
+sudo apt install g++ pkg-config ros-humble-librealsense2
+```
+
+На Ubuntu 20.04 с ROS Noetic используется `ros-noetic-librealsense2`.
+[Инструкция RealSense по пакетам ROS](https://github.com/realsenseai/realsense-ros#installation-on-ubuntu)
+
+```bash
 bash build-g1-capture.sh
 ./capture_diagnostics --list
-~~~
+CUP_CAPTURE="$PWD/capture_diagnostics" bash collect_acceptance.sh --live
+```
 
-Если уже собран захват из g1_palm_detector, можно использовать его напрямую,
-задав CUP_CAPTURE абсолютным путём к capture_diagnostics.
+Для прямого захвата нужна свободная камера. Когда её держит штатный видеосервис
+G1, доступен `--manage-video` с интерактивным SSH и `sudo`.
 
-Для WSL уже подходит Conda-окружение unitree_cup_detection, которое использовал
-предыдущий проект. Для нового x86-64 CPU-окружения список в requirements-cpu.txt.
-На G1 с ARM64 PyTorch и torchvision нужно подобрать под архитектуру, Python
-и версию JetPack. Затем в это окружение устанавливаются пакеты из
-requirements.txt. Штатный SDK читает телеметрию своим Python, отдельно от
-окружения модели. Проверенное CPU-окружение WSL использует PyTorch 2.5.1 и
-Ultralytics 8.3.40.
-
-Положите проверенные веса в models/yolo11n-seg.pt или скачайте их командой:
-
-~~~
-python3 download_model.py
-~~~
-
-## Запуск
-
-Выполните из каталога проекта на роботе. CUP_PYTHON указывает на Python с
-моделью, CUP_URDF — на URDF этого робота. Если Unitree SDK лежит в другом месте,
-задайте UNITREE_SDK. По умолчанию запуск использует CPU.
-
-~~~bash
-export CUP_PYTHON=/path/to/model-env/bin/python
-export CUP_URDF="$HOME/g1_29dof_rev_1_0_with_inspire_hand_FTP.urdf"
-bash collect_acceptance.sh --live
-bash collect_acceptance.sh --once
-~~~
-
-В режиме --live процесс пишет одну строку JSON на обработанную пару кадров.
-В режиме --once выдаёт результат для одной пары, включая статус, если стакана
-в ней нет. Оба режима по умолчанию ожидают свободную камеру. Если на G1
-камеру держит штатный video_hub_pc4, интерактивный запуск с
---manage-video временно передаст камеру детектору и восстановит штатный
-видеосервис при завершении. Для этого варианта нужен TTY и sudo.
-
-~~~bash
-bash collect_acceptance.sh --live --manage-video
-~~~
-
-Параметры модели передаются после режима. Для CUDA-окружения можно задать
---device 0. При наличии нескольких камер укажите --serial с серийным номером
-откалиброванной D435i. При необходимости задайте обе границы рабочей зоны
-через --zone-min X Y Z и --zone-max X Y Z. По умолчанию зона охватывает весь
-кадр. Для прямого подключения к потоку G1RGBD01 из другого процесса
-live_cup.py без --capture читает RGB-D из stdin.
-
-## Результат
-
-~~~json
-{"frame_id":"base_link","timestamp_ms":1796918400123.0,"age_ms":92,"transform_source":"measured","detected_2d":1,"status":"detected","xyz_m":[0.48,-0.06,0.07],"pixel":[366,104],"label":"cup","confidence":0.72}
-~~~
-
-- Проверяйте status == "detected" перед чтением xyz_m. Если в кадре несколько
-  стаканов с пригодной глубиной, выдаётся ближайшая к камере измеренная точка.
-- no_cup означает, что YOLO ничего не нашла. no_depth с detected_2d > 0
-  означает, что объект найден, а глубина не прошла проверку. У прозрачного
-  стакана RealSense иногда видит фон через стенку.
-- stale_frame, stale_pose, invalid_pose и waist_moving не содержат координат.
-  На быстром движении пояса детектор пропускает кадры, как в примере с ладонью.
-- timestamp_ms — время цветного кадра по Unix в миллисекундах. Когда
-  RealSense сообщает только аппаратное время, используется момент получения
-  кадра на G1. Возраст измерения ограничен 350 мс. Логи пишутся в stderr.
-
-Преобразование в base_link использует цепочку URDF от pelvis к torso_link
-и измеренную матрицу torso_link → camera_color_optical_frame из файла
-калибровки. При сохранении крепления камера использует тот же файл при
-каждом запуске.
-
-## Проверка без робота
-
-~~~bash
-conda activate unitree_cup_detection
-python -m unittest discover -s tests -v
-~~~
+</details>

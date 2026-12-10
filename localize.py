@@ -1,4 +1,4 @@
-"""Localize cup detections using the point cloud mapped to the color image."""
+"""Localize cup detections in the color camera and robot frames."""
 
 import json
 
@@ -43,7 +43,8 @@ def aligned_depth(frame, depth_to_color, boxes):
     return depth.reshape(height, width), pixel_ids, vertices
 
 
-def localize(frame, detections, depth_to_color, base_from_color, settings, zone):
+def localize(frame, detections, depth_to_color, base_from_color, settings, zone,
+             color_profile=None):
     row = {"detected_2d": len(detections), "status": "no_cup"}
     if not detections:
         return row
@@ -52,7 +53,10 @@ def localize(frame, detections, depth_to_color, base_from_color, settings, zone)
     if not usable_boxes:
         row.update(status="no_depth", depth_rejections=["invalid_bbox"])
         return row
-    depth, pixel_ids, vertices = aligned_depth(frame, depth_to_color, np.array(usable_boxes))
+    if color_profile is None:
+        depth, pixel_ids, vertices = aligned_depth(frame, depth_to_color, np.array(usable_boxes))
+    else:
+        depth = frame.depth_m
     candidates = []
     failures = []
     outside_zone = False
@@ -64,15 +68,18 @@ def localize(frame, detections, depth_to_color, base_from_color, settings, zone)
             failures.append(str(exc))
             continue
         u, v = sample["pixel"]
-        pixel_indices = np.flatnonzero(pixel_ids == v * depth.shape[1] + u)
-        nearest = pixel_indices[np.argmin(vertices[pixel_indices, 2])]
-        measured = vertices[nearest]
-        camera_point = measured * (sample["depth_m"] / measured[2])
+        if color_profile is None:
+            pixel_indices = np.flatnonzero(pixel_ids == v * depth.shape[1] + u)
+            nearest = pixel_indices[np.argmin(vertices[pixel_indices, 2])]
+            measured = vertices[nearest]
+            camera_point = measured * (sample["depth_m"] / measured[2])
+        else:
+            camera_point = color_profile.deproject(u, v, sample["depth_m"])
         base_point = base_from_color[:3, :3] @ camera_point + base_from_color[:3, 3]
         if zone is not None and not np.all((zone[0] <= base_point) & (base_point <= zone[1])):
             outside_zone = True
             continue
-        candidates.append((float(np.linalg.norm(camera_point)), detection, base_point, sample))
+        candidates.append((detection, base_point, sample))
 
     if not candidates:
         row["status"] = "outside_zone" if outside_zone else "no_depth"
@@ -80,7 +87,11 @@ def localize(frame, detections, depth_to_color, base_from_color, settings, zone)
             row["depth_rejections"] = failures
         return row
 
-    _, detection, base_point, sample = min(candidates, key=lambda item: (item[0], -item[1].confidence))
+    if len(candidates) > 1:
+        row["status"] = "multiple_cups"
+        return row
+
+    detection, base_point, sample = candidates[0]
     row.update(status="detected", xyz_m=base_point.tolist(), pixel=list(sample["pixel"]),
                label=detection.label, confidence=detection.confidence)
     return row

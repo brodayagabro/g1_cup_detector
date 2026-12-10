@@ -15,7 +15,7 @@ import numpy as np
 
 from depth import DepthSettings
 from detector import CupDetector
-from g1_geometry import WAIST_JOINTS, urdf_path
+from g1_geometry import WAIST_JOINTS, d435_from_color, urdf_path
 from localize import load_torso_calibration, localize
 from rgbd import Stream, latest_frames
 
@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parent
 FRAME_ID = "base_link"
 MAX_AGE_MS = 350
 MAX_POSE_SKEW_MS = 250
+DEFAULT_ZONE_MIN = (0.29, -0.17, 0.11)
+DEFAULT_ZONE_MAX = (0.47, 0.18, 0.285)
 
 
 def now_ms():
@@ -84,44 +86,52 @@ def run(args):
     cv2.setNumThreads(1)
     if (args.zone_min is None) != (args.zone_max is None):
         raise ValueError("Specify both --zone-min and --zone-max")
-    zone = None
-    if args.zone_min is not None:
-        zone = np.asarray((args.zone_min, args.zone_max))
-        if not np.isfinite(zone).all() or np.any(zone[0] >= zone[1]):
-            raise ValueError("Invalid working zone")
+    zone = np.asarray((args.zone_min or DEFAULT_ZONE_MIN, args.zone_max or DEFAULT_ZONE_MAX))
+    if not np.isfinite(zone).all() or np.any(zone[0] >= zone[1]) or zone[0, 0] <= 0:
+        raise ValueError("Invalid working zone")
 
     robot = ET.parse(args.urdf).getroot()
-    torso_from_color = load_torso_calibration(args.calibration)
-    # Check that the selected URDF has the required chain before opening the camera.
-    urdf_path(robot, "pelvis", "torso_link", dict.fromkeys(WAIST_JOINTS, 0.0))
+    if args.calibration is None:
+        mount_frame, transform_source = "d435_link", "urdf_nominal"
+    else:
+        mount_frame, transform_source = "torso_link", "measured"
+    # Check the selected kinematic chain before opening the camera.
+    urdf_path(robot, "pelvis", mount_frame, dict.fromkeys(WAIST_JOINTS, 0.0))
     detector = CupDetector(args.model, device=args.device,
                            confidence=args.confidence, image_size=args.image_size)
     # Warm the model up before any camera timestamps are consumed.
     detector.predict(np.zeros((480, 640, 3), dtype=np.uint8))
-    settings = DepthSettings()
+    settings = DepthSettings(min_m=0.25, max_m=2.0)
 
     with input_stream(args) as source:
         stream = Stream(source)
-        if "D435I" not in stream.model.upper():
+        if stream.color_profile is not None:
+            if stream.color_profile.frame_id != "camera_color_optical_frame":
+                raise ValueError("Expected RGB-D in camera_color_optical_frame")
+        elif "D435I" not in stream.model.upper():
             raise ValueError(f"Expected a RealSense D435i, got {stream.model}")
         if args.serial and stream.serial != args.serial:
             raise ValueError("Unexpected RealSense serial")
+        if args.calibration is None:
+            mount_from_color = d435_from_color(stream.depth_to_color)
+        else:
+            mount_from_color = load_torso_calibration(args.calibration)
         emitted = False
         for frame in latest_frames(stream):
             age_ms = now_ms() - frame.timestamp_ms
             status, joints = waist_sample(args.waist, frame.timestamp_ms, age_ms)
             result = {"status": status}
             if status is None:
-                base_from_color = urdf_path(robot, "pelvis", "torso_link", joints) @ torso_from_color
+                base_from_color = urdf_path(robot, "pelvis", mount_frame, joints) @ mount_from_color
                 bgr = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR)
                 detections = detector.predict(bgr)
                 result = localize(frame, detections, stream.depth_to_color, base_from_color,
-                                  settings, zone)
+                                  settings, zone, color_profile=stream.color_profile)
             age_ms = now_ms() - frame.timestamp_ms
             if not 0 <= age_ms <= MAX_AGE_MS:
                 result = {"status": "stale_frame"}
             emit(dict(frame_id=FRAME_ID, timestamp_ms=frame.timestamp_ms, age_ms=round(age_ms),
-                      transform_source="measured", **result))
+                      transform_source=transform_source, **result))
             emitted = True
             if args.once:
                 break
@@ -132,7 +142,8 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=ROOT / "models/yolo11n-seg.pt", type=Path)
-    parser.add_argument("--calibration", default=ROOT / "calibration/keks.json", type=Path)
+    parser.add_argument("--calibration", type=Path,
+                        help="Use a measured camera mount from an explicit calibration JSON")
     parser.add_argument("--urdf", required=True, type=Path)
     parser.add_argument("--waist", required=True, type=Path)
     parser.add_argument("--capture", type=Path, help="Camera executable. Defaults to reading RGB-D from stdin.")
