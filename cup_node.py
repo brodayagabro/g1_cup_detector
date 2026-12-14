@@ -13,7 +13,7 @@ import sys
 import time
 
 import rclpy
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PointStamped
 from rclpy.executors import ExternalShutdownException
 from std_msgs.msg import String
 
@@ -25,24 +25,23 @@ APP = Path(__file__).resolve().parent
 MODELS = {"onnx": "yoloe-11s-seg-six.onnx", "pytorch": "yolo11n-seg.pt"}
 
 
-def make_cup_pose(row, stamp):
-    """The detector measures one surface point. Orientation is unspecified."""
+def make_cup_point(row, stamp):
+    """Return a measured surface point at the original RGB timestamp."""
     xyz = row["xyz_m"]
     if (row["frame_id"] != "base_link" or len(xyz) != 3
             or not all(math.isfinite(value) for value in xyz)):
         raise ValueError("Invalid cup coordinates in base_link")
-    msg = PoseStamped()
+    msg = PointStamped()
     msg.header.stamp = stamp
     msg.header.frame_id = "base_link"
-    msg.pose.position.x, msg.pose.position.y, msg.pose.position.z = map(float, xyz)
-    msg.pose.orientation.w = 1.0
+    msg.point.x, msg.point.y, msg.point.z = map(float, xyz)
     return msg
 
 
 class CupNode(RgbdCapture):
     def __init__(self):
         super().__init__(None, node_name="cup_detector")
-        self.poses = self.create_publisher(PoseStamped, "cv/cup_pose", 1)
+        self.points = self.create_publisher(PointStamped, "cv/cup_pose", 1)
         self.errors = self.create_publisher(String, "cv/error", 10)
         self.worker = None
         self.ready = False
@@ -70,7 +69,7 @@ class CupNode(RgbdCapture):
             command.extend(["--" + key.replace("_", "-"), *map(str, values)])
         if calibration:
             command.extend(["--calibration", str(APP / calibration)])
-        self.get_logger().info(f"Starting {backend} ({model}), output {self.poses.topic_name}")
+        self.get_logger().info(f"Starting {backend} ({model}), output {self.points.topic_name}")
         self.worker = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        start_new_session=True)
         self.output = self.worker.stdin
@@ -148,11 +147,11 @@ class CupNode(RgbdCapture):
             self.report("stale_frame")
             return
         try:
-            msg = make_cup_pose(row, stamp)
+            msg = make_cup_point(row, stamp)
         except (KeyError, TypeError, ValueError) as error:
             self.report(str(error))
             return
-        self.poses.publish(msg)
+        self.points.publish(msg)
 
 
 def main():

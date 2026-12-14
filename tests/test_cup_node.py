@@ -14,7 +14,7 @@ except ModuleNotFoundError as error:
         raise
     raise unittest.SkipTest("Source ROS 2 Humble to run the ROS transport tests") from error
 
-from geometry_msgs.msg import PoseStamped, TransformStamped
+from geometry_msgs.msg import PointStamped, TransformStamped
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
@@ -35,7 +35,7 @@ class CupNodeTest(unittest.TestCase):
         self.node = CupNode()
         self.addCleanup(self.node.destroy_node)
         self.received = []
-        self.node.create_subscription(PoseStamped, "cv/cup_pose", self.received.append, 1)
+        self.node.create_subscription(PointStamped, "cv/cup_pose", self.received.append, 1)
 
     def spin_until(self, predicate):
         deadline = time.monotonic() + 4
@@ -43,7 +43,7 @@ class CupNodeTest(unittest.TestCase):
             rclpy.spin_once(self.node, timeout_sec=0.02)
         self.assertTrue(predicate())
 
-    def test_from_camera_to_pose(self):
+    def test_from_camera_to_point(self):
         reader, writer = os.pipe()
         self.addCleanup(os.close, writer)
         output = io.BytesIO()
@@ -67,7 +67,7 @@ class CupNodeTest(unittest.TestCase):
         self.node.write_frame(rgb, depth, info)
         self.assertFalse(output.getvalue())  # warm-up never blocks a ROS callback
         os.write(writer, b'{"status":"ready"}\n')
-        self.spin_until(lambda: self.node.ready and self.node.poses.get_subscription_count()
+        self.spin_until(lambda: self.node.ready and self.node.points.get_subscription_count()
                         and all(p.get_subscription_count() for p, _ in pubs))
         stamp = self.node.get_clock().now().to_msg()
         for publisher, msg in pubs:
@@ -88,10 +88,9 @@ class CupNodeTest(unittest.TestCase):
         msg = self.received[0]
         self.assertEqual(msg.header.stamp, stamp)
         self.assertEqual(msg.header.frame_id, "base_link")
-        pos, ori = msg.pose.position, msg.pose.orientation
-        self.assertEqual([pos.x, pos.y, pos.z], row["xyz_m"])
-        self.assertEqual([ori.x, ori.y, ori.z, ori.w], [0., 0., 0., 1.])
-        with patch.object(self.node.poses, "publish") as publish:
+        self.assertEqual(set(msg.get_fields_and_field_types()), {"header", "point"})
+        self.assertEqual([msg.point.x, msg.point.y, msg.point.z], row["xyz_m"])
+        with patch.object(self.node.points, "publish") as publish:
             self.node.handle_result(row)
             publish.assert_not_called()
 
@@ -100,7 +99,7 @@ class CupNodeTest(unittest.TestCase):
         timestamp = time.time_ns() / 1e6
         row = dict(status="detected", timestamp_ms=timestamp,
                    frame_id="base_link", xyz_m=[0.35, -0.02, 0.18])
-        with patch.object(self.node.poses, "publish") as publish:
+        with patch.object(self.node.points, "publish") as publish:
             for status in ("no_cup", "no_depth", "multiple_cups", "outside_zone",
                            "stale_pose", "waist_moving", "stale_frame"):
                 self.node.stamps.append((timestamp, stamp))

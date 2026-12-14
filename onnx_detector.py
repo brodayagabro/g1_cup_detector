@@ -207,7 +207,7 @@ class DockerOnnxDetector:
             hint = "Run export_onnx.py first."
             if self.model.name == "yoloe-11s-seg-six.onnx":
                 hint = ("The six-class ONNX ships with the repository. Check --model "
-                        "and update the codex/g1-cup-detector branch with git pull --ff-only.")
+                        "and update the current branch with git pull --ff-only.")
             raise FileNotFoundError(f"ONNX model not found: {self.model}. {hint}")
         root = Path(__file__).resolve().parent
         command = ["docker", "run", "--rm", "--pull=never", "--runtime", "nvidia",
