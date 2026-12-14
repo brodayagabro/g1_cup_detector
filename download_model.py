@@ -95,7 +95,7 @@ raise SystemExit(version("ultralytics") != "8.3.200")
     if not (env / "pyvenv.cfg").is_file() or not (env / "bin/pip").is_file() or not python.is_file():
         subprocess.run([sys.executable, "-m", "venv", str(env)], check=True)
     subprocess.run([python, "-m", "pip", "--require-virtualenv", "install",
-                    "-r", ROOT / "requirements-yoloe.txt"],
+                    "-r", ROOT / "requirements/yoloe.txt"],
                    check=True)
     return python
 
@@ -124,7 +124,7 @@ def main():
             print("For the robot ONNX, run: python3.10 download_model.py --yoloe --export")
             return
         # MobileCLIP looks for mobileclip_blt.ts in the current directory.
-        subprocess.run([export_python(), ROOT / "export_onnx.py", "--yoloe"],
+        subprocess.run([export_python(), ROOT / "src/export_onnx.py", "--yoloe"],
                        cwd=MODELS, check=True)
         model = MODELS / ONNX_NAME
         print(f"{sha256(model)}  models/{model.name}")

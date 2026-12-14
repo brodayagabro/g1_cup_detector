@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-app=$(cd -- "$(dirname -- "$0")" && pwd)
+app=$(cd -- "$(dirname -- "$0")" && pwd -P)
+# A regular colcon install puts the modules beside this launcher.
+src="$app/src"
+[[ -d $src ]] || src="$app"
 usage() {
-    printf 'Использование: %s --probe | --live|--once [--manage-video] [параметры live_cup.py]\n' "$0"
+    printf 'Использование: %s --probe | --live|--once [--manage-video] [параметры src/live_cup.py]\n' "$0"
 }
 fail() {
     printf 'G1 cup: %s\n' "$*" >&2
@@ -33,12 +36,12 @@ python=${CUP_PYTHON:-$app/.venv/bin/python}
 sdk=${UNITREE_SDK:-$HOME/unitree_sdk2_python}
 urdf=${CUP_URDF:-$HOME/g1_29dof_rev_1_0_with_inspire_hand_FTP.urdf}
 model=${CUP_MODEL:-}
-ros_capture="$app/ros_rgbd_capture.py"
+ros_capture="$src/ros_rgbd_capture.py"
 capture=${CUP_CAPTURE:-$ros_capture}
 if [[ $mode == --probe ]]; then
     [[ $# == 0 && $manage_video == false ]] || fail '--probe запускается без аргументов'
     [[ -x $capture ]] || fail 'не найдена программа захвата'
-    "$capture" 1 | /usr/bin/python3 -B "$app/rgbd.py"
+    "$capture" 1 | /usr/bin/python3 -B "$src/rgbd.py"
     exit
 fi
 telemetry_python=${CUP_TELEMETRY_PYTHON:-/usr/bin/python3}
@@ -106,7 +109,7 @@ if $manage_video; then
 fi
 
 run=$(mktemp -d)
-PYTHONPATH="$sdk" "$telemetry_python" -B "$app/waist_live.py" "$run/waist.json" >&2 &
+PYTHONPATH="$sdk" "$telemetry_python" -B "$src/waist_live.py" "$run/waist.json" >&2 &
 pose_pid=$!
 for (( attempt=0; attempt<25; attempt++ )); do
     [[ -s $run/waist.json ]] && break
@@ -140,7 +143,7 @@ if [[ -n $model ]]; then options+=(--model "$model"); fi
 if [[ -n $calibration ]]; then options+=(--calibration "$calibration"); fi
 if [[ $mode == --once ]]; then options+=(--once); fi
 OMP_NUM_THREADS=${CUP_THREADS:-2} MKL_NUM_THREADS=${CUP_THREADS:-2} \
-    OPENBLAS_NUM_THREADS=1 "$python" -B "$app/live_cup.py" "${options[@]}" "$@" <&0 &
+    OPENBLAS_NUM_THREADS=1 "$python" -B "$src/live_cup.py" "${options[@]}" "$@" <&0 &
 detector_pid=$!
 result=0
 wait "$detector_pid" || result=$?

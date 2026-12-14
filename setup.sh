@@ -71,7 +71,7 @@ if ! $configure_only; then
         fail 'В .venv уже есть PyTorch с CUDA. Используйте --configure-only.'
     fi
     "$venv/bin/python" -m pip install --disable-pip-version-check \
-        -r "$app/requirements-cpu.txt" 'cyclonedds==0.10.2'
+        -r "$app/requirements/cpu.txt" 'cyclonedds==0.10.2'
     if [[ -z ${CUP_MODEL:-} ]]; then
         "$venv/bin/python" "$app/download_model.py"
     fi

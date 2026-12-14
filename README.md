@@ -78,6 +78,10 @@ bash setup.sh --onnx
 colcon build --symlink-install --packages-select g1_cup_detector
 ```
 
+**Обновление с версии до переноса кода в `src/`.** Остановите ноду и один раз
+повторите команду `colcon build` из блока выше, чтобы обновить путь к
+`src/cup_node.py`. Если окружение уже настроено, повторять `setup.sh` не нужно.
+
 **Запуск на GPU.** Если пакет уже собран, в новом терминале подключите
 окружение ROS из шага 2, затем выполните эти две команды из корня проекта.
 
@@ -327,7 +331,7 @@ bash setup.sh --onnx
 ### Экспорт YOLOE
 
 Повторный экспорт нужен при замене весов или изменении списка подсказок
-`YOLOE_PROMPTS` в [onnx_detector.py](onnx_detector.py). Команда ниже заменяет
+`YOLOE_PROMPTS` в [src/onnx_detector.py](src/onnx_detector.py). Команда ниже заменяет
 отслеживаемый Git файл `models/yoloe-11s-seg-six.onnx`.
 
 ```bash
@@ -366,27 +370,34 @@ python3.10 download_model.py --yoloe --export
 
 ### Карта файлов
 
+Исходный код ноды и обработки кадров находится в [src/](src/).
+Скрипты настройки, загрузки модели и запуска выполняйте из корня проекта.
+[launch/](launch/) содержит описание запуска ROS 2, [requirements/](requirements/)
+содержит списки зависимостей. Модели и калибровка остаются в [models/](models/)
+и [calibration/](calibration/).
+
 | Файл | Назначение |
 | --- | --- |
 | [`package.xml`](package.xml), [`CMakeLists.txt`](CMakeLists.txt) | Описывают зависимости и сборку пакета `g1_cup_detector` через colcon и ament_cmake. |
 | [`launch/cup.launch.py`](launch/cup.launch.py) | Задаёт параметры запуска ноды, включая модель, порог, зону и калибровку. |
-| [`cup_node.py`](cup_node.py) | Синхронизирует кадры через `RgbdCapture`, передаёт их детектору, сопоставляет XYZ с исходным временем RGB и публикует `/cv/cup_pose`. |
+| [`src/cup_node.py`](src/cup_node.py) | Синхронизирует кадры через `RgbdCapture`, передаёт их детектору, сопоставляет XYZ с исходным временем RGB и публикует `/cv/cup_pose`. |
 | [`tests/test_cup_node.py`](tests/test_cup_node.py) | Проверяет обмен сообщениями ROS 2 на отдельных тестовых топиках и фильтрацию результатов. |
 | [`setup.sh`](setup.sh) | Настраивает окружение и записывает локальные пути к Python, Unitree SDK2 и URDF в `.cup_detector.env`. |
 | [`collect_acceptance.sh`](collect_acceptance.sh) | Точка запуска. `--probe` проверяет RGB-D, `--once` выдаёт один результат, `--live` запускает непрерывный детектор. |
-| [`ros_rgbd_capture.py`](ros_rgbd_capture.py) | Подписывается на три ROS-топика камеры, синхронизирует кадры и берёт заводское преобразование между оптическими кадрами из TF. |
-| [`capture.cpp`](capture.cpp), [`build-g1-capture.sh`](build-g1-capture.sh) | Альтернативный захват RealSense напрямую по USB и сборка программы `capture_diagnostics`. Выбирается через `CUP_CAPTURE`. |
-| [`rgbd.py`](rgbd.py) | Читает бинарные форматы захвата `G1RGBD02` (выровненная глубина из ROS) и `G1RGBD01` (облако точек из USB-захвата). При непрерывной обработке хранит последний непрочитанный кадр. |
-| [`detector.py`](detector.py) | Запускает YOLO через PyTorch и возвращает класс, уверенность, рамку и маску в общем для двух режимов формате. |
-| [`onnx_detector.py`](onnx_detector.py) | Запускает ONNX Runtime с CUDA в Docker. Меняет размер RGB на входе модели и возвращает рамки и маски в координатах исходного кадра. |
-| [`live_cup.py`](live_cup.py) | Ведёт цикл детекции, проверяет свежесть кадра и позы, переподключает захват при обрыве и печатает JSONL. |
-| [`depth.py`](depth.py) | Выбирает пиксель и медианную глубину по маске стакана, отбрасывает измерения с недостатком данных или большим разбросом. |
-| [`localize.py`](localize.py) | Переводит пиксель с глубиной в 3D-точку, применяет преобразование до базы робота и проверяет рабочую зону. |
-| [`g1_geometry.py`](g1_geometry.py) | Вычисляет преобразования по URDF и углам суставов пояса G1. |
-| [`waist_live.py`](waist_live.py) | Читает `rt/lf/lowstate` через Unitree SDK2 и сохраняет короткую историю позы пояса. |
+| [`src/runtime_paths.py`](src/runtime_paths.py) | Определяет расположение скрипта запуска, моделей и калибровки для исходников и установленного пакета. |
+| [`src/ros_rgbd_capture.py`](src/ros_rgbd_capture.py) | Подписывается на три ROS-топика камеры, синхронизирует кадры и берёт заводское преобразование между оптическими кадрами из TF. |
+| [`src/capture.cpp`](src/capture.cpp), [`build-g1-capture.sh`](build-g1-capture.sh) | Альтернативный захват RealSense напрямую по USB и сборка программы `capture_diagnostics`. Выбирается через `CUP_CAPTURE`. |
+| [`src/rgbd.py`](src/rgbd.py) | Читает бинарные форматы захвата `G1RGBD02` (выровненная глубина из ROS) и `G1RGBD01` (облако точек из USB-захвата). При непрерывной обработке хранит последний непрочитанный кадр. |
+| [`src/detector.py`](src/detector.py) | Запускает YOLO через PyTorch и возвращает класс, уверенность, рамку и маску в общем для двух режимов формате. |
+| [`src/onnx_detector.py`](src/onnx_detector.py) | Запускает ONNX Runtime с CUDA в Docker. Меняет размер RGB на входе модели и возвращает рамки и маски в координатах исходного кадра. |
+| [`src/live_cup.py`](src/live_cup.py) | Ведёт цикл детекции, проверяет свежесть кадра и позы, переподключает захват при обрыве и печатает JSONL. |
+| [`src/depth.py`](src/depth.py) | Выбирает пиксель и медианную глубину по маске стакана, отбрасывает измерения с недостатком данных или большим разбросом. |
+| [`src/localize.py`](src/localize.py) | Переводит пиксель с глубиной в 3D-точку, применяет преобразование до базы робота и проверяет рабочую зону. |
+| [`src/g1_geometry.py`](src/g1_geometry.py) | Вычисляет преобразования по URDF и углам суставов пояса G1. |
+| [`src/waist_live.py`](src/waist_live.py) | Читает `rt/lf/lowstate` через Unitree SDK2 и сохраняет короткую историю позы пояса. |
 | [`download_model.py`](download_model.py), [`models/yolo11n-seg.metadata.json`](models/yolo11n-seg.metadata.json) | Без флагов загружается YOLO11n-seg. Флаг `--yoloe` выбирает YOLOE и MobileCLIP, `--export` добавляет сборку ONNX. Файл метаданных относится к YOLO11n-seg. |
 | [`models/yoloe-11s-seg-six.onnx`](models/yoloe-11s-seg-six.onnx) | Готовая модель для Jetson. Вход 640×640, шесть классов, рамки и маски. Происхождение и лицензия указаны в [NOTICE.md](NOTICE.md). |
-| [`export_onnx.py`](export_onnx.py) | Экспортирует YOLO11n-seg в ONNX. С `--yoloe` встраивает шесть подсказок в YOLOE-11s-seg. |
+| [`src/export_onnx.py`](src/export_onnx.py) | Экспортирует YOLO11n-seg в ONNX. С `--yoloe` встраивает шесть подсказок в YOLOE-11s-seg. |
 | [`calibration/keks.json`](calibration/keks.json) | Измеренное преобразование для крепления камеры keks. Подключается явно через `--calibration`. |
 | [`tests/test_download_model.py`](tests/test_download_model.py) | Проверяет загрузку, докачку, сверку SHA-256 и вызов экспорта. |
 | [`tests/test_service.py`](tests/test_service.py), [`tests/test_onnx_detector.py`](tests/test_onnx_detector.py) | Проверяют работу с RGB-D, выбор глубины и позы, пересчёт координат и декодирование рамок и масок ONNX. |
@@ -399,9 +410,9 @@ python3.10 download_model.py --yoloe --export
 | Публикация ROS 2 | `colcon`, `ament_cmake`, `ros2launch`, `launch_ros`, `geometry_msgs` и `std_msgs`. Для тестов нужен `ament_cmake_pytest`. |
 | ROS-захват | ROS 2 Humble, системный Python с NumPy, `rclpy`, `message_filters`, `sensor_msgs` и `tf2_ros`, запущенный `realsense2_camera`. |
 | Координаты в системе G1 | Unitree SDK2 Python, Cyclone DDS и URDF конкретной комплектации робота. Эти пути задаются при настройке проекта. |
-| PyTorch на CPU | [`requirements.txt`](requirements.txt) задаёт NumPy, OpenCV и Ultralytics. [`requirements-cpu.txt`](requirements-cpu.txt) добавляет совместимые сборки PyTorch и Torchvision для x86-64 и ARM64. `bash setup.sh` создаёт `.venv` и устанавливает зависимости CPU-режима. |
+| PyTorch на CPU | [`requirements/base.txt`](requirements/base.txt) задаёт NumPy, OpenCV и Ultralytics. [`requirements/cpu.txt`](requirements/cpu.txt) добавляет совместимые сборки PyTorch и Torchvision для x86-64 и ARM64. `bash setup.sh` создаёт `.venv` и устанавливает зависимости CPU-режима. |
 | ONNX на GPU keks | NumPy и OpenCV на хосте, Docker с NVIDIA Container Runtime и локальный образ `dustynv/onnxruntime:r35.3.1`. Для настройки путей используйте `bash setup.sh --onnx`. |
-| Экспорт ONNX | PyTorch, Ultralytics, ONNX, CLIP и MobileCLIP. См. [requirements-yoloe.txt](requirements-yoloe.txt) и [экспорт YOLOE](#экспорт-yoloe). |
+| Экспорт ONNX | PyTorch, Ultralytics, ONNX, CLIP и MobileCLIP. См. [requirements/yoloe.txt](requirements/yoloe.txt) и [экспорт YOLOE](#экспорт-yoloe). |
 | Прямой USB-захват | `g++`, заголовки и библиотека `librealsense2`. |
 
 Из файлов весов Git отслеживает только `models/yoloe-11s-seg-six.onnx`.
@@ -420,7 +431,7 @@ colcon test-result --verbose
 Модульные тесты можно запустить отдельно.
 
 ```bash
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -t . -v
 ```
 
 Модульные тесты запускаются без камеры и робота. Для проверки полного

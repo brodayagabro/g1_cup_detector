@@ -6,7 +6,6 @@ from contextlib import suppress
 import json
 import math
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -19,9 +18,9 @@ from std_msgs.msg import String
 
 from rgbd import MAX_AGE_MS
 from ros_rgbd_capture import RgbdCapture
+from runtime_paths import ROOT
 
 
-APP = Path(__file__).resolve().parent
 MODELS = {"onnx": "yoloe-11s-seg-six.onnx", "pytorch": "yolo11n-seg.pt"}
 
 
@@ -58,8 +57,8 @@ class CupNode(RgbdCapture):
         model = self.declare_parameter("model", "").value or "models/" + MODELS[backend]
         confidence = self.declare_parameter("confidence", 0.40).value
         calibration = self.declare_parameter("calibration", "").value
-        command = ["bash", str(APP / "collect_acceptance.sh"), "--ros-worker",
-                   "--backend", backend, "--model", str(APP / model),
+        command = ["bash", str(ROOT / "collect_acceptance.sh"), "--ros-worker",
+                   "--backend", backend, "--model", str(ROOT / model),
                    "--confidence", str(confidence)]
         for key, default in (("zone_min", [0.20, -0.50, -0.50]),
                              ("zone_max", [0.47, 0.50, 0.285])):
@@ -68,7 +67,7 @@ class CupNode(RgbdCapture):
                 raise ValueError(f"{key} must contain three finite numbers")
             command.extend(["--" + key.replace("_", "-"), *map(str, values)])
         if calibration:
-            command.extend(["--calibration", str(APP / calibration)])
+            command.extend(["--calibration", str(ROOT / calibration)])
         self.get_logger().info(f"Starting {backend} ({model}), output {self.points.topic_name}")
         self.worker = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        start_new_session=True)

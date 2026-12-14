@@ -19,9 +19,9 @@ from detector import CupDetector
 from g1_geometry import WAIST_JOINTS, d435_from_color, urdf_path
 from localize import load_torso_calibration, localize
 from rgbd import CAPTURE_RETRY_EXIT, MAX_AGE_MS, IncompleteStream, Stream, latest_frames
+from runtime_paths import ROOT
 
 
-ROOT = Path(__file__).resolve().parent
 FRAME_ID = "base_link"
 MAX_POSE_SKEW_MS = 1000
 DEFAULT_ZONE_MIN = (0.29, -0.17, 0.11)

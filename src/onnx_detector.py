@@ -204,7 +204,7 @@ class DockerOnnxDetector:
 
     def __enter__(self):
         if not self.model.is_file():
-            hint = "Run export_onnx.py first."
+            hint = "Run python3 src/export_onnx.py first."
             if self.model.name == "yoloe-11s-seg-six.onnx":
                 hint = ("The six-class ONNX ships with the repository. Check --model "
                         "and update the current branch with git pull --ff-only.")

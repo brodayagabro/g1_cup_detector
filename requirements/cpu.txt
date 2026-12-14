@@ -1,5 +1,5 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
--r requirements.txt
+-r base.txt
 # ARM64 CPU wheels for these versions are published without the +cpu suffix.
 torch==2.5.1+cpu ; platform_machine == "x86_64"
 torchvision==0.20.1+cpu ; platform_machine == "x86_64"

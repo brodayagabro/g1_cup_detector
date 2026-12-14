@@ -82,5 +82,5 @@ class DownloadTests(unittest.TestCase):
         with patch.object(dm, "YOLOE", sources), patch.object(dm, "export_python", return_value="python"), \
                 patch("sys.argv", ["download_model.py", "--yoloe", "--export"]):
             dm.main()
-        run.assert_called_once_with(["python", self.root / "export_onnx.py", "--yoloe"],
+        run.assert_called_once_with(["python", self.root / "src/export_onnx.py", "--yoloe"],
                                     cwd=self.models, check=True)

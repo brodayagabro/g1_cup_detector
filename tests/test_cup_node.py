@@ -3,6 +3,7 @@
 import io
 import json
 import os
+from pathlib import Path
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -52,8 +53,11 @@ class CupNodeTest(unittest.TestCase):
         with patch("cup_node.subprocess.Popen", return_value=worker) as spawn:
             self.node.start()
             self.addCleanup(self.node.stop)
-            self.assertTrue(any(arg.endswith("/yoloe-11s-seg-six.onnx")
-                                for arg in spawn.call_args.args[0]))
+            command = spawn.call_args.args[0]
+            root = Path(__file__).resolve().parents[1]
+            self.assertEqual(Path(command[1]), root / "collect_acceptance.sh")
+            self.assertEqual(Path(command[command.index("--model") + 1]),
+                             root / "models/yoloe-11s-seg-six.onnx")
         frame = "camera_color_optical_frame"
         tf = TransformStamped()
         tf.header.frame_id, tf.child_frame_id = frame, DEPTH_OPTICAL_FRAME

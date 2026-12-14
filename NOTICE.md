@@ -13,10 +13,10 @@ Ultralytics 8.3.200. В метаданных ONNX указаны автор Ultr
 и [инструкция по экспорту](README.md#экспорт-yoloe) позволяют повторить сборку.
 Веса YOLO11n-seg для CPU скачиваются отдельно.
 
-Захват G1RGBD01 (capture.cpp), чтение телеметрии (waist_live.py) и расчёт
-кинематики URDF (g1_geometry.py) взяты из локального g1_palm_detector
+Захват G1RGBD01 (src/capture.cpp), чтение телеметрии (src/waist_live.py) и расчёт
+кинематики URDF (src/g1_geometry.py) взяты из локального g1_palm_detector
 (https://github.com/Gor513/g1_palm_detector, коммит 34fa5c7).
-В capture.cpp добавлено время получения кадра на случай аппаратных часов
+В src/capture.cpp добавлено время получения кадра на случай аппаратных часов
 камеры. Своя реализация читателя потока использует тот же бинарный формат.
 Отдельная лицензия в указанной ревизии g1_palm_detector не опубликована.
 Приложенный LICENSE относится к коду из unitree_g1_cup_detection.

@@ -3,13 +3,14 @@ project(g1_cup_detector NONE)
 find_package(ament_cmake REQUIRED)
 
 set(app lib/${PROJECT_NAME})
-install(PROGRAMS cup_node.py DESTINATION ${app})
-# The symlinked node resolves __file__ to the checkout, where the scripts,
-# model and machine-local .cup_detector.env already live together.
+install(PROGRAMS src/cup_node.py DESTINATION ${app})
+# Symlink builds run directly from src/. A regular install is self-contained
+# under lib/g1_cup_detector, with the Python modules next to the executable.
 if(NOT AMENT_CMAKE_SYMLINK_INSTALL)
   install(FILES
-    collect_acceptance.sh depth.py detector.py g1_geometry.py live_cup.py localize.py
-    onnx_detector.py rgbd.py ros_rgbd_capture.py waist_live.py
+    collect_acceptance.sh src/depth.py src/detector.py src/g1_geometry.py
+    src/live_cup.py src/localize.py src/onnx_detector.py src/rgbd.py
+    src/ros_rgbd_capture.py src/runtime_paths.py src/waist_live.py
     DESTINATION ${app})
   install(FILES models/yoloe-11s-seg-six.onnx DESTINATION ${app}/models)
   install(FILES models/yolo11n-seg.pt DESTINATION ${app}/models OPTIONAL)
