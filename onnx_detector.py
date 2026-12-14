@@ -204,7 +204,11 @@ class DockerOnnxDetector:
 
     def __enter__(self):
         if not self.model.is_file():
-            raise FileNotFoundError(f"ONNX model not found: {self.model}. Run export_onnx.py first.")
+            hint = "Run export_onnx.py first."
+            if self.model.name == "yoloe-11s-seg-six.onnx":
+                hint = ("Copy the ONNX from your workstation or run "
+                        "python3.10 download_model.py --yoloe --export in the project directory.")
+            raise FileNotFoundError(f"ONNX model not found: {self.model}. {hint}")
         root = Path(__file__).resolve().parent
         command = ["docker", "run", "--rm", "--pull=never", "--runtime", "nvidia",
                    "--network", "none", "-i", "--name", self.name]
