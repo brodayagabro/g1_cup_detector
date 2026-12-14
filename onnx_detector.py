@@ -20,7 +20,11 @@ from detector import Detection
 
 IMAGE = "dustynv/onnxruntime:r35.3.1"
 CUDA_PROVIDER = "CUDAExecutionProvider"
-LABELS = ("cup", "wine glass")
+YOLOE_PROMPTS = (
+    "cup", "coffee mug", "shot glass", "transparent shot glass",
+    "plastic shot glass", "drinking glass",
+)
+LABELS = (*YOLOE_PROMPTS, "wine glass")
 SIZE = struct.Struct("<I")
 FRAME = struct.Struct("<II")
 MAX_IMAGE_SIDE = 4096
@@ -41,8 +45,8 @@ def letterbox(bgr, input_shape):
     return tensor, gain, left, top
 
 
-def keep_boxes(boxes, scores, classes, limit):
-    """Class-aware NMS on the selected YOLO candidates."""
+def keep_boxes(boxes, scores, groups, limit):
+    """Suppress overlapping candidates within each group of related labels."""
     order = np.argsort(-scores, kind="stable")
     keep = []
     areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
@@ -53,13 +57,13 @@ def keep_boxes(boxes, scores, classes, limit):
         corner2 = np.minimum(boxes[current, 2:], boxes[order, 2:])
         intersection = np.prod(np.maximum(corner2 - corner1, 0), axis=1)
         union = areas[current] + areas[order] - intersection
-        order = order[(classes[order] != classes[current]) | (intersection <= 0.7 * union)]
+        order = order[(groups[order] != groups[current]) | (intersection <= 0.7 * union)]
     return keep
 
 
 def decode_segments(output, prototypes, image_shape, gain, left, top, names, confidence,
                     max_detections=20):
-    """Convert YOLO11-seg outputs to image-space boxes and instance masks."""
+    """Convert YOLO11 or YOLOE segmentation outputs to boxes and instance masks."""
     if output.ndim != 3 or output.shape[0] != 1 or prototypes.ndim != 4 or prototypes.shape[0] != 1:
         raise ValueError("Expected batch-one YOLO11 segmentation outputs")
     predictions = output[0].T
@@ -78,7 +82,10 @@ def decode_segments(output, prototypes, image_shape, gain, left, top, names, con
 
     xy, half = predictions[:, :2], predictions[:, 2:4] * 0.5
     boxes = np.column_stack((xy - half, xy + half))
-    keep = keep_boxes(boxes, scores, classes, max_detections)
+    # YOLOE may call the same glass both "cup" and "drinking glass".
+    # Suppress aliases before the detection limit but keep the winning label and mask.
+    groups = np.array([-1 if names[c] in YOLOE_PROMPTS else c for c in classes])
+    keep = keep_boxes(boxes, scores, groups, max_detections)
     boxes = (boxes[keep] - [left, top, left, top]) / gain
     height, width = image_shape
     boxes[:, 0::2] = boxes[:, 0::2].clip(0, width)
@@ -130,11 +137,13 @@ def serve(model, confidence):
         raise ValueError(f"Expected a static 1x3xHxW FP32 ONNX input, got {shape} {model_input.type}")
     labels = ast.literal_eval(session.get_modelmeta().custom_metadata_map.get("names", "{}"))
     names = {int(key): str(value) for key, value in labels.items()}
-    if not set(names.values()).intersection(LABELS):
-        raise ValueError("ONNX model metadata has no cup or wine glass class")
+    active_labels = [name for name in names.values() if name in LABELS]
+    if not active_labels:
+        raise ValueError(f"ONNX model has no supported class. Expected one of: {LABELS}")
     session.run(None, {model_input.name: np.zeros(shape, dtype=np.float32)})
     source, destination = sys.stdin.buffer, sys.stdout.buffer
-    write_message(destination, {"provider": CUDA_PROVIDER, "input_shape": shape[2:]})
+    write_message(destination, {"provider": CUDA_PROVIDER, "input_shape": shape[2:],
+                                "labels": active_labels})
 
     while header := source.read(FRAME.size):
         width, height = FRAME.unpack(header)
@@ -213,7 +222,8 @@ class DockerOnnxDetector:
             ready = self.read_message(time.monotonic() + 60)
             if not isinstance(ready, dict) or ready.get("provider") != CUDA_PROVIDER:
                 raise RuntimeError("Docker ONNX Runtime did not confirm CUDA startup")
-            print(f"ONNX Runtime: {ready['provider']}, input={ready['input_shape']}",
+            print(f"ONNX Runtime: {ready['provider']}, input={ready['input_shape']}, "
+                  f"labels={ready['labels']}",
                   file=sys.stderr, flush=True)
         except BaseException:
             self.close()

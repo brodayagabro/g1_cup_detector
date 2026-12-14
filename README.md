@@ -1,7 +1,8 @@
 # Детектор стаканов для Unitree G1
 
-Детектор читает RGB-D из ROS 2, находит стакан с помощью YOLO11n-seg
-и выдаёт его координаты в JSONL.
+Детектор читает RGB-D из ROS 2 и выдаёт координаты стакана в JSONL.
+По умолчанию используется YOLO11n-seg. Для рюмок и кружек доступна
+[YOLOE-11s-seg с шестью классами на GPU робота](#yoloe-11s-seg-на-gpu-робота).
 Для запуска нужны ROS 2 Humble, работающий драйвер RealSense на G1 и Unitree SDK2.
 Команды выполняйте из корня проекта, если отдельно не указан другой каталог.
 
@@ -139,9 +140,12 @@ bash collect_acceptance.sh --once
 входа YOLO. Исходные кадры RGB-D сохраняют разрешение камеры.
 
 При `status: detected` поле `xyz_m` содержит координаты видимой поверхности
-стакана в метрах относительно `base_link` (`pelvis` в URDF). Как в palm,
-рабочая зона по умолчанию `[0.29, -0.17, 0.11]` — `[0.47, 0.18, 0.285]` м.
-Для своей зоны передайте `--zone-min X Y Z --zone-max X Y Z`.
+стакана в метрах относительно `base_link` (`pelvis` в URDF). Рабочая зона по умолчанию `[0.29, -0.17, 0.11]` — `[0.47, 0.18, 0.285]` м.
+Для своей зоны передайте `--zone-min X Y Z --zone-max X Y Z`:
+```bash
+./collect_acceptance.sh --live \
+  --zone-min 0.29 -0.17 0 --zone-max 0.47 0.18 0.285
+```
 При нескольких подходящих стаканах приходит `multiple_cups` без координат.
 Глубина берётся из нижних 15% рамки YOLO по всей её ширине.
 Внутри этой полосы используются только пиксели маски объекта.
@@ -209,6 +213,135 @@ bash setup.sh --onnx
 Файл ONNX задаёт вход 640×640. Для другого размера передайте `--image-size`
 скрипту экспорта, а путь к полученному файлу — через `--model` при запуске.
 
+### YOLOE-11s-seg на GPU робота
+
+Используйте `models/yoloe-11s-seg-six.onnx` с входом 640×640. В модель
+при экспорте встроены шесть текстовых подсказок — `cup`, `coffee mug`,
+`shot glass`, `transparent shot glass`, `plastic shot glass`, `drinking glass`.
+На G1 достаточно того же Docker-образа и ROS-топиков, что для YOLO11n.
+PyTorch, Ultralytics и MobileCLIP нужны только для экспорта на компьютере.
+
+**1. Подготовьте файл на компьютере.** Если файл уже есть в `models/`,
+сразу переходите к шагу 2. Git не хранит веса, а `setup.sh --onnx`
+только настраивает пути.
+
+<details>
+<summary>Экспорт с нуля на Ubuntu 22.04 или WSL, x86-64</summary>
+
+Запускайте из корня проекта в отдельном окружении Python 3.10.
+Версия Ultralytics из штатного CPU-окружения проекта не поддерживает YOLOE.
+Первый экспорт скачает веса YOLOE и текстовый энкодер MobileCLIP
+в каталог `models/` (всего около 630 МБ).
+
+```bash
+python3.10 -m venv "$HOME/.venvs/g1-yoloe-export"
+source "$HOME/.venvs/g1-yoloe-export/bin/activate"
+python -m pip install --index-url https://download.pytorch.org/whl/cpu \
+  torch==2.5.1+cpu torchvision==0.20.1+cpu
+python -m pip install numpy==1.26.4 opencv-python==4.10.0.84 \
+  ultralytics==8.3.200 onnx==1.17.0 \
+  'https://github.com/ultralytics/CLIP/archive/7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40.zip'
+(cd models && python ../export_onnx.py --yoloe)
+deactivate
+```
+
+Список подсказок задаёт `YOLOE_PROMPTS` в [onnx_detector.py](onnx_detector.py).
+После его изменения повторите экспорт и перенесите обновлённый файл и декодер.
+
+</details>
+
+**2. Перенесите модель с компьютера.** В примере `keks` — SSH-алиас G1,
+а `cv_cup_detector/g1_cup_detector` — каталог проекта относительно домашней
+директории пользователя на роботе. Выполняйте команды в Bash из корня проекта
+на компьютере.
+
+На G1 нужна версия [onnx_detector.py](onnx_detector.py) с поддержкой
+`YOLOE_PROMPTS`. Если код уже обновлён, перенесите только веса.
+
+```bash
+robot=keks
+project=cv_cup_detector/g1_cup_detector
+model=models/yoloe-11s-seg-six.onnx
+ssh "$robot" "cd '$project' && mkdir -p models"
+scp "$model" "$robot:$project/models/"
+sha256sum "$model" | ssh "$robot" "cd '$project' && sha256sum -c -"
+```
+
+Дождитесь `OK` при проверке контрольной суммы.
+
+<details>
+<summary>Если код есть только на компьютере — пробный запуск без изменения Git-копии на G1</summary>
+
+Вместо команд шага 2 скопируйте код и модель в отдельный каталог на G1.
+Команды предполагают, что основной проект на роботе уже настроен.
+Настройки Python, SDK и URDF берутся из его локального файла.
+
+```bash
+ssh keks 'mkdir -p ~/g1-yoloe-test/models'
+scp -p ./*.py collect_acceptance.sh setup.sh keks:g1-yoloe-test/
+scp models/yoloe-11s-seg-six.onnx keks:g1-yoloe-test/models/
+sha256sum models/yoloe-11s-seg-six.onnx | ssh keks 'cd ~/g1-yoloe-test && sha256sum -c -'
+```
+
+В шаге 3 после подключения к роботу замените команду `cd` на эти две строки.
+
+```bash
+source ~/cv_cup_detector/g1_cup_detector/.cup_detector.env
+cd ~/g1-yoloe-test
+```
+
+</details>
+
+**3. Проверьте запуск на G1.** Оставьте драйвер RealSense из раздела 4
+запущенным. Во втором терминале подключитесь к роботу и выполните команды
+ниже. Для первой проверки поставьте в рабочую зону один стакан. Границы
+в примере заданы в метрах относительно `pelvis`. Подберите их под свой стол.
+
+```bash
+ssh keks
+```
+
+```bash
+cd ~/cv_cup_detector/g1_cup_detector
+source /opt/ros/humble/setup.bash
+source ~/ros2_humble/ros2-linux/setup.bash
+source ~/unitree_ros2/setup.sh
+export ROS_DOMAIN_ID=0 ROS_LOCALHOST_ONLY=0
+docker image inspect dustynv/onnxruntime:r35.3.1 --format '{{.Id}}'
+if [ ! -s .cup_detector.env ]; then bash setup.sh --onnx; fi
+
+./collect_acceptance.sh --probe
+./collect_acceptance.sh --once --backend onnx \
+  --model models/yoloe-11s-seg-six.onnx --confidence 0.40 \
+  --zone-min 0.20 -0.50 -0.50 --zone-max 0.47 0.50 0.285
+```
+
+Проверьте строку `ONNX Runtime: CUDAExecutionProvider` в stderr.
+После `labels=` должны быть перечислены все шесть классов. Если видны только
+`cup` и `wine glass`, проверьте путь к модели. Если список отсутствует,
+обновите `onnx_detector.py` на G1.
+
+**4. Запустите непрерывную детекцию** в том же терминале на G1.
+
+```bash
+./collect_acceptance.sh --live --backend onnx \
+  --model models/yoloe-11s-seg-six.onnx --confidence 0.40 \
+  --zone-min 0.20 -0.50 -0.50 --zone-max 0.47 0.50 0.285
+```
+
+При `detected` смотрите поля `label`, `confidence` и `xyz_m`. Если несколько
+подсказок описывают один предмет и рамки перекрываются с IoU выше 0,70,
+остаётся рамка с наибольшей уверенностью и её маска. Рюмка может получить
+метку `cup`. Два разных стакана с подходящей глубиной внутри зоны дают
+`multiple_cups` без `xyz_m`. Поле `detected_2d` показывает число рамок
+после удаления дублей, до проверки глубины и зоны. При `outside_zone`
+проверьте границы зоны, при `no_depth` — поле `depth_rejections`.
+У прозрачной посуды камера иногда измеряет расстояние до стола сквозь стекло.
+
+Для остановки нажмите `Ctrl+C`. Чтобы вернуться к YOLO11n-seg, укажите
+`--model models/yolo11n-seg-640.onnx` в той же команде. В основной копии
+проекта этот файл должен быть подготовлен по инструкции выше.
+
 <details>
 <summary>Прямой USB-захват</summary>
 
@@ -260,9 +393,11 @@ git switch --track origin/codex/g1-cup-detector
 ### Как проходит кадр
 
 Драйвер RealSense публикует RGB, выровненную глубину и `CameraInfo`.
-Захват передаёт синхронные кадры Python-процессу. YOLO11n-seg возвращает
-рамки и маски классов `cup` и `wine glass`. По пикселям маски в нижних 15%
-рамки детектор выбирает глубину и вычисляет 3D-точку. Затем применяет
+Захват передаёт синхронные кадры Python-процессу. Для YOLO11n-seg декодер
+оставляет классы `cup` и `wine glass`. Для YOLOE-11s-seg он использует все
+шесть встроенных подсказок и удаляет дубли между классами.
+По пикселям маски в нижних 15% рамки детектор выбирает глубину
+и вычисляет 3D-точку. Затем применяет
 преобразование камеры, кинематику из URDF и позу пояса на момент кадра.
 Результат выходит в stdout в формате JSONL. При `detected` поле `xyz_m`
 содержит точку поверхности стакана в метрах относительно `base_link`
@@ -285,7 +420,7 @@ git switch --track origin/codex/g1-cup-detector
 | [`g1_geometry.py`](g1_geometry.py) | Вычисляет преобразования по URDF и углам суставов пояса G1. |
 | [`waist_live.py`](waist_live.py) | Читает `rt/lf/lowstate` через Unitree SDK2 и сохраняет короткую историю позы пояса. |
 | [`download_model.py`](download_model.py), [`models/yolo11n-seg.metadata.json`](models/yolo11n-seg.metadata.json) | Скачивают веса `.pt` и задают источник и контрольную сумму для их проверки. |
-| [`export_onnx.py`](export_onnx.py) | Экспортирует веса PyTorch в ONNX с фиксированным размером входа. |
+| [`export_onnx.py`](export_onnx.py) | Экспортирует YOLO11n-seg в ONNX. С `--yoloe` встраивает шесть подсказок в YOLOE-11s-seg. |
 | [`calibration/keks.json`](calibration/keks.json) | Измеренное преобразование для крепления камеры keks. Подключается явно через `--calibration`. |
 | [`tests/test_service.py`](tests/test_service.py), [`tests/test_onnx_detector.py`](tests/test_onnx_detector.py) | Проверяют работу с RGB-D, выбор глубины и позы, пересчёт координат и декодирование рамок и масок ONNX. |
 | [`NOTICE.md`](NOTICE.md), [`LICENSE`](LICENSE) | Описывают происхождение компонентов и применимые условия лицензирования. |
@@ -298,10 +433,10 @@ git switch --track origin/codex/g1-cup-detector
 | Координаты в системе G1 | Unitree SDK2 Python, Cyclone DDS и URDF конкретной комплектации робота. Эти пути задаются при настройке проекта. |
 | PyTorch на CPU | [`requirements.txt`](requirements.txt) задаёт NumPy, OpenCV и Ultralytics. [`requirements-cpu.txt`](requirements-cpu.txt) добавляет совместимые сборки PyTorch и Torchvision для x86-64 и ARM64. `bash setup.sh` создаёт `.venv` и устанавливает зависимости CPU-режима. |
 | ONNX на GPU keks | NumPy и OpenCV на хосте, Docker с NVIDIA Container Runtime и локальный образ `dustynv/onnxruntime:r35.3.1`. Для настройки путей используйте `bash setup.sh --onnx`. |
-| Экспорт ONNX | PyTorch, Ultralytics, пакет `onnx` и исходные веса `.pt` на машине экспорта. |
+| Экспорт ONNX | PyTorch, Ultralytics, пакет `onnx` и исходные веса `.pt` на машине экспорта. Для YOLOE дополнительно нужны CLIP и MobileCLIP. См. [экспорт YOLOE](#yoloe-11s-seg-на-gpu-робота). |
 | Прямой USB-захват | `g++`, заголовки и библиотека `librealsense2`. |
 
-`.venv/`, `.cup_detector.env` и веса `models/*.pt` и `models/*.onnx`
+`.venv/`, `.cup_detector.env` и файлы `models/*.pt`, `models/*.ts`, `models/*.onnx`
 хранятся локально. Требования и скрипты воспроизводят окружение, а веса
 скачиваются или экспортируются отдельно.
 
