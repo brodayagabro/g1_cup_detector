@@ -6,6 +6,7 @@ capture_diagnostics
 models/*.pt
 models/*.ts
 models/*.onnx
+!/models/yoloe-11s-seg-six.onnx
 models/*.partial
 *.rgbd
 /.cup_detector.env

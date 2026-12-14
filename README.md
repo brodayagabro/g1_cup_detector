@@ -12,11 +12,11 @@
 | [CPU · PyTorch](#cpu) | YOLO11n-seg | Стаканы и бокалы, классы `cup` и `wine glass` |
 | [GPU · ONNX Runtime](#gpu) | YOLOE-11s-seg | Стаканы, кружки и рюмки по шести текстовым подсказкам |
 
-> **Ошибка `ONNX model not found`?** В корне проекта выполните
-> `python3.10 download_model.py --yoloe --export`. Дождитесь появления
-> `models/yoloe-11s-seg-six.onnx`, затем повторите [запуск на GPU](#gpu).
-> Git не хранит веса. Команда `setup.sh --onnx` настраивает пути, а модель
-> создаёт `download_model.py` с флагами `--yoloe --export`.
+**Для Jetson готовая модель YOLOE входит в репозиторий.** Файл
+[`models/yoloe-11s-seg-six.onnx`](models/yoloe-11s-seg-six.onnx) занимает
+около 39 МиБ. Для запуска на GPU достаточно получить рабочую ветку через Git.
+Скачивать MobileCLIP, устанавливать PyTorch и экспортировать модель на роботе
+не требуется.
 
 ## 1. Запустите камеру
 
@@ -62,13 +62,13 @@ export ROS_DOMAIN_ID=0 ROS_LOCALHOST_ONLY=0
 ## 3. Настройте и запустите один из двух режимов
 
 Для обоих режимов нужны Python 3.10, Unitree SDK2 Python и URDF вашего G1.
-При первом запуске нужен интернет. Поставьте в рабочую зону один стакан.
+Поставьте в рабочую зону один стакан.
 Для остановки непрерывного запуска нажмите `Ctrl+C`.
 
 <a id="cpu"></a>
 ### CPU
 
-**Первая настройка.** Скрипт создаёт `.venv`, устанавливает зависимости
+**Первая настройка.** Нужен интернет. Скрипт создаёт `.venv`, устанавливает зависимости
 PyTorch и Cyclone DDS, скачивает `models/yolo11n-seg.pt` и записывает пути
 к Python, SDK и URDF в `.cup_detector.env`.
 
@@ -99,35 +99,26 @@ source .venv/bin/activate
 <a id="gpu"></a>
 ### GPU через ONNX Runtime
 
-**Первая настройка.** Для GPU нужны Docker, NVIDIA Container Runtime,
-права на запуск контейнеров и образ `dustynv/onnxruntime:r35.3.1`.
-На keks они уже есть. Проверьте образ и настройте пути к Python, SDK и URDF.
+**Получите готовую модель.** Если проект уже установлен, обновите рабочую
+ветку `codex/g1-cup-detector` в корне проекта. При свежем клонировании
+этой ветки достаточно проверить наличие файла командой `ls`.
+
+```bash
+git pull --ff-only
+ls -lh models/yoloe-11s-seg-six.onnx
+```
+
+**Первая настройка.** Для GPU нужны NumPy и OpenCV на хосте, Docker,
+NVIDIA Container Runtime, права на запуск контейнеров и образ
+`dustynv/onnxruntime:r35.3.1`. На keks они уже есть. Проверьте образ и
+настройте пути к Python, SDK и URDF.
 
 ```bash
 docker image inspect dustynv/onnxruntime:r35.3.1 --format '{{.Id}}'
 bash setup.sh --onnx
 ```
 
-**Скачивание YOLOE-11s-seg и экспорт в ONNX**
-
-При первом запуске на GPU выполните в корне проекта на роботе эту команду.
-
-```bash
-python3.10 download_model.py --yoloe --export
-```
-
-Дождитесь сообщения `ONNX model:` и проверьте, что файл появился.
-
-```bash
-ls -lh models/yoloe-11s-seg-six.onnx
-```
-
-Загрузчик скачивает YOLOE и MobileCLIP (около 630 МБ) и проверяет SHA-256.
-Если в текущем Python нет библиотек экспорта, скрипт создаёт отдельную
-`.venv-yoloe` и устанавливает в неё [зависимости](requirements-yoloe.txt).
-Для пакетов нужен дополнительный трафик. Рабочая `.venv` остаётся без
-изменений. После обрыва связи повторите команду. Готовый ONNX занимает
-около 39 МБ. Активировать `.venv-yoloe` для запуска детектора не требуется.
+После получения кода, модели и Docker-образа детектор работает без интернета.
 
 **Проверьте один кадр.**
 
@@ -167,8 +158,7 @@ ls -lh models/yoloe-11s-seg-six.onnx
 
 | Сообщение | Что проверить |
 | --- | --- |
-| `ONNX model not found` | В каталоге проекта выполните `python3.10 download_model.py --yoloe --export`. Проверьте путь в `--model`. |
-| `unrecognized arguments: --yoloe` или `--export` | Проверьте [ветку и версию проекта](#ветки). В `python3.10 download_model.py --help` должны быть оба флага. |
+| `ONNX model not found` | Проверьте `--model`, [ветку проекта](#ветки) и результат `git pull --ff-only`. Если модель удалена локально, восстановите отсутствующий файл командой `git restore -- models/yoloe-11s-seg-six.onnx`. |
 | `ensurepip is not available` | Установите `sudo apt install python3.10-venv` и повторите команду, которая завершилась ошибкой. |
 | `camera_unavailable` | Проверьте драйвер в терминале 1 и повторите `--probe`. В режиме `--live` захват переподключается автоматически. |
 | `no_cup` | Ни один из разрешённых классов не прошёл порог. Проверьте видимость объекта и `--confidence`. |
@@ -216,14 +206,20 @@ git switch --track origin/codex/g1-cup-detector
 
 ### Экспорт YOLOE
 
-Исходные файлы доступны в [релизе Ultralytics](https://github.com/ultralytics/assets/releases/tag/v8.3.0).
-Загрузчик проверяет SHA-256 обоих файлов и повторно использует проверенные веса.
-Список подсказок задаёт `YOLOE_PROMPTS` в [onnx_detector.py](onnx_detector.py).
-После изменения списка повторите `python3.10 download_model.py --yoloe --export`.
-Для загрузки только исходных весов выполните `python3.10 download_model.py --yoloe`.
-Без флага `--export` загрузчик сохранит только `yoloe-11s-seg.pt` и
-`mobileclip_blt.ts`. Для экспорта используется Ultralytics 8.3.200, для
-YOLO11n на CPU — версия 8.3.40.
+Повторный экспорт нужен при замене весов или изменении списка подсказок
+`YOLOE_PROMPTS` в [onnx_detector.py](onnx_detector.py). Команда ниже заменяет
+отслеживаемый Git файл `models/yoloe-11s-seg-six.onnx`.
+
+```bash
+python3.10 download_model.py --yoloe --export
+```
+
+Загрузчик получает `yoloe-11s-seg.pt` и `mobileclip_blt.ts` из
+[релиза Ultralytics](https://github.com/ultralytics/assets/releases/tag/v8.3.0)
+(около 630 МБ), проверяет SHA-256 и повторно использует проверенные файлы.
+Для загрузки только исходных весов опустите `--export`. При необходимости
+скрипт создаёт `.venv-yoloe` с Ultralytics 8.3.200. После проверки добавляйте
+обновлённую модель в тот же коммит, что и изменения подсказок.
 
 ### Как проходит кадр
 
@@ -264,6 +260,7 @@ YOLO11n на CPU — версия 8.3.40.
 | [`g1_geometry.py`](g1_geometry.py) | Вычисляет преобразования по URDF и углам суставов пояса G1. |
 | [`waist_live.py`](waist_live.py) | Читает `rt/lf/lowstate` через Unitree SDK2 и сохраняет короткую историю позы пояса. |
 | [`download_model.py`](download_model.py), [`models/yolo11n-seg.metadata.json`](models/yolo11n-seg.metadata.json) | Без флагов загружается YOLO11n-seg. Флаг `--yoloe` выбирает YOLOE и MobileCLIP, `--export` добавляет сборку ONNX. Файл метаданных относится к YOLO11n-seg. |
+| [`models/yoloe-11s-seg-six.onnx`](models/yoloe-11s-seg-six.onnx) | Готовая модель для Jetson. Вход 640×640, шесть классов, рамки и маски. Происхождение и лицензия указаны в [NOTICE.md](NOTICE.md). |
 | [`export_onnx.py`](export_onnx.py) | Экспортирует YOLO11n-seg в ONNX. С `--yoloe` встраивает шесть подсказок в YOLOE-11s-seg. |
 | [`calibration/keks.json`](calibration/keks.json) | Измеренное преобразование для крепления камеры keks. Подключается явно через `--calibration`. |
 | [`tests/test_download_model.py`](tests/test_download_model.py) | Проверяет загрузку, докачку, сверку SHA-256 и вызов экспорта. |
@@ -278,12 +275,12 @@ YOLO11n на CPU — версия 8.3.40.
 | Координаты в системе G1 | Unitree SDK2 Python, Cyclone DDS и URDF конкретной комплектации робота. Эти пути задаются при настройке проекта. |
 | PyTorch на CPU | [`requirements.txt`](requirements.txt) задаёт NumPy, OpenCV и Ultralytics. [`requirements-cpu.txt`](requirements-cpu.txt) добавляет совместимые сборки PyTorch и Torchvision для x86-64 и ARM64. `bash setup.sh` создаёт `.venv` и устанавливает зависимости CPU-режима. |
 | ONNX на GPU keks | NumPy и OpenCV на хосте, Docker с NVIDIA Container Runtime и локальный образ `dustynv/onnxruntime:r35.3.1`. Для настройки путей используйте `bash setup.sh --onnx`. |
-| Экспорт ONNX | PyTorch, Ultralytics, ONNX, CLIP и MobileCLIP. См. [requirements-yoloe.txt](requirements-yoloe.txt) и [режим GPU](#gpu). |
+| Экспорт ONNX | PyTorch, Ultralytics, ONNX, CLIP и MobileCLIP. См. [requirements-yoloe.txt](requirements-yoloe.txt) и [экспорт YOLOE](#экспорт-yoloe). |
 | Прямой USB-захват | `g++`, заголовки и библиотека `librealsense2`. |
 
-`.venv/`, `.venv-yoloe/`, `.cup_detector.env` и файлы `models/*.pt`, `models/*.ts`, `models/*.onnx`
-хранятся локально. Требования и скрипты воспроизводят окружение, а веса
-скачиваются или экспортируются отдельно.
+Из файлов весов Git отслеживает только `models/yoloe-11s-seg-six.onnx`.
+Остальные ONNX, исходные `.pt` и `.ts`, окружения Python и
+`.cup_detector.env` остаются локальными.
 
 В подготовленном окружении запустите модульные тесты.
 
