@@ -13,7 +13,7 @@ fail() {
 
 mode=${1-}
 case "$mode" in
-    --probe|--live|--once) shift ;;
+    --probe|--live|--once|--ros-worker) shift ;;
     -h|--help) usage; exit ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -85,7 +85,7 @@ trap 'exit 129' HUP
 
 command -v "$python" >/dev/null || fail "не найден Python модели: $python"
 [[ -x $telemetry_python && -d $sdk/unitree_sdk2py ]] || fail 'не найден Unitree SDK или его Python'
-[[ -x $capture && -r $urdf ]] ||
+[[ ( $mode == --ros-worker || -x $capture ) && -r $urdf ]] ||
     fail 'нужны программа захвата и URDF. См. README.'
 
 if $manage_video; then
@@ -129,12 +129,18 @@ if $manage_video; then
     fi
 fi
 
-options=(--urdf "$urdf" --waist "$run/waist.json" --capture "$capture")
+options=(--urdf "$urdf" --waist "$run/waist.json")
+if [[ $mode == --ros-worker ]]; then
+    # The ROS publisher owns the camera subscriptions and sends RGB-D via stdin.
+    options+=(--ros-worker)
+else
+    options+=(--capture "$capture")
+fi
 if [[ -n $model ]]; then options+=(--model "$model"); fi
 if [[ -n $calibration ]]; then options+=(--calibration "$calibration"); fi
 if [[ $mode == --once ]]; then options+=(--once); fi
 OMP_NUM_THREADS=${CUP_THREADS:-2} MKL_NUM_THREADS=${CUP_THREADS:-2} \
-    OPENBLAS_NUM_THREADS=1 "$python" -B "$app/live_cup.py" "${options[@]}" "$@" &
+    OPENBLAS_NUM_THREADS=1 "$python" -B "$app/live_cup.py" "${options[@]}" "$@" <&0 &
 detector_pid=$!
 result=0
 wait "$detector_pid" || result=$?

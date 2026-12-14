@@ -8,6 +8,7 @@ from threading import Condition, Thread
 import numpy as np
 
 
+MAX_AGE_MS = 1000
 CAPTURE_RETRY_EXIT = 75  # EX_TEMPFAIL
 
 
@@ -160,7 +161,7 @@ class Stream:
             yield Frame(timestamp_ms, rgb, vertices, uv)
 
 
-def latest_frames(stream):
+def latest_frames(stream, timeout=6):
     """Keep one unread frame so inference never builds a queue of old frames."""
     condition = Condition()
     pending, ended, error = None, False, None
@@ -182,7 +183,7 @@ def latest_frames(stream):
     Thread(target=receive, daemon=True).start()
     while True:
         with condition:
-            if not condition.wait_for(lambda: pending is not None or ended, timeout=6):
+            if not condition.wait_for(lambda: pending is not None or ended, timeout=timeout):
                 raise RuntimeError("RGB-D source stopped sending frames")
             frame, pending = pending, None
             if frame is None:

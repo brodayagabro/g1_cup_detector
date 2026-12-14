@@ -18,12 +18,11 @@ from depth import DepthSettings
 from detector import CupDetector
 from g1_geometry import WAIST_JOINTS, d435_from_color, urdf_path
 from localize import load_torso_calibration, localize
-from rgbd import CAPTURE_RETRY_EXIT, IncompleteStream, Stream, latest_frames
+from rgbd import CAPTURE_RETRY_EXIT, MAX_AGE_MS, IncompleteStream, Stream, latest_frames
 
 
 ROOT = Path(__file__).resolve().parent
 FRAME_ID = "base_link"
-MAX_AGE_MS = 1000
 MAX_POSE_SKEW_MS = 1000
 DEFAULT_ZONE_MIN = (0.29, -0.17, 0.11)
 DEFAULT_ZONE_MAX = (0.47, 0.18, 0.285)
@@ -73,7 +72,7 @@ class CameraUnavailable(RuntimeError):
 @contextmanager
 def input_stream(args):
     if args.capture is None:
-        yield sys.stdin.buffer
+        yield sys.stdin.buffer.raw if args.ros_worker else sys.stdin.buffer
         return
     capture_once = args.once and args.backend != "onnx"
     command = [str(args.capture.resolve()), "1" if capture_once else "0"]
@@ -140,6 +139,9 @@ def run(args):
     settings = DepthSettings(min_m=0.25, max_m=2.0)
 
     with open_detector(args) as detector:
+        if args.ros_worker:
+            # Let the ROS executor spin during model warm-up before it writes to the pipe.
+            emit({"status": "ready"})
         while True:
             try:
                 with input_stream(args) as source:
@@ -169,7 +171,8 @@ def measure(args, source, detector, robot, mount_frame, transform_source, settin
     emitted = False
     retry_once = args.once and args.backend == "onnx" and args.capture is not None
     retry_deadline = time.monotonic() + 3
-    for frame in latest_frames(stream):
+    # The ROS node keeps its subscriptions during camera outages and reports missing frames.
+    for frame in latest_frames(stream, timeout=None if args.ros_worker else 6):
         age_ms = now_ms() - frame.timestamp_ms
         status, joints = waist_sample(args.waist, frame.timestamp_ms, age_ms)
         result = {"status": status}
@@ -212,7 +215,10 @@ def main():
     parser.add_argument("--zone-min", type=float, nargs=3)
     parser.add_argument("--zone-max", type=float, nargs=3)
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--ros-worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.ros_worker and (args.once or args.capture is not None):
+        parser.error("--ros-worker reads a continuous stream from stdin")
     if args.backend == "onnx" and args.image_size is not None:
         parser.error("The ONNX input size is set at export time; omit --image-size")
     if args.image_size is None:

@@ -81,8 +81,8 @@ def depth_to_color_from_tf(transform):
 
 
 class RgbdCapture(Node):
-    def __init__(self, output):
-        super().__init__("g1_cup_rgbd_capture")
+    def __init__(self, output, node_name="g1_cup_rgbd_capture"):
+        super().__init__(node_name)
         self.output = output
         self.frames = 0
         self.last_frame = time.monotonic()

@@ -11,3 +11,6 @@ models/*.partial
 *.rgbd
 /.cup_detector.env
 /.cup_detector.env.*
+/build/
+/install/
+/log/
